@@ -78,6 +78,29 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 button.ghost { background: transparent; }
 .engine button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: rgba(111, 207, 151, .1); }
 
+/* tabs */
+.tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 16px; }
+.tabs button[aria-selected="true"] { border-color: var(--accent); color: var(--accent); background: rgba(111, 207, 151, .1); }
+[hidden] { display: none !important; }
+body.view-logs .bar, body.view-logs #status { display: none; }
+body.view-logs main { padding-bottom: 28px; }
+
+/* logs */
+.log-tools { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; margin-bottom: 10px; }
+select {
+  font: inherit; color: var(--text); min-height: 48px; min-width: 0; padding: 0 12px;
+  border-radius: 12px; border: 1px solid var(--line); background: #262e36;
+}
+#log-pause[aria-pressed="true"] { border-color: var(--warn); color: var(--warn); }
+#log-box {
+  margin: 0; height: 55vh; min-height: 260px; overflow: auto; padding: 10px;
+  background: #0e1114; border: 1px solid var(--line); border-radius: 10px;
+  font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre-wrap; overflow-wrap: anywhere; -webkit-overflow-scrolling: touch;
+}
+#log-box .err { color: var(--bad); }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
 /* settings */
 .groups { display: block; }
 .group { margin-bottom: 8px; break-inside: avoid; }
@@ -128,6 +151,7 @@ input[type=range]:focus-visible { outline: 2px solid var(--accent); outline-offs
   .stats .wide { grid-column: span 2; }
   .groups { columns: 2; column-gap: 20px; }
   .group.card { margin-bottom: 16px; }
+  #log-box { height: 60vh; font-size: 13px; }
   .bar { padding-left: calc(50% - 484px); padding-right: calc(50% - 484px); }
 }
 @media (prefers-reduced-motion: reduce) { .meter i, #toast { transition: none; } }

@@ -34,6 +34,7 @@ leaf ──clips──► Circuit Playground Express ──USB-MIDI──► Ras
 | `pi/make_bowls.py` | anywhere | Builds `bowls.sf2`, the singing-bowl sounds used by the classic engine |
 | `pi/control_server.py`, `pi/web/` | Pi home folder | Web control page for the bowl settings (see [Web control page](#web-control-page)) |
 | `pi/systemd/*.service` | `/etc/systemd/system/` | Start either engine, and the control page, automatically at boot |
+| `pi/journald/90-plantsynth-volatile.conf` | `/etc/systemd/journald.conf.d/` | Keeps logs in RAM (32 MB, erased on reboot) |
 | `pi/sudoers.d/plantui` | `/etc/sudoers.d/` | Lets the control page restart the two engines, and nothing else |
 
 ---
@@ -225,6 +226,21 @@ The server runs under the system Python (`python3-flask` is the only new depende
 `bowl_settings.txt` and `status.json` next to itself in your home folder. The sudoers file lets that user run
 only `systemctl restart|start|stop` on `plantbowl` and `plantsynth`, without a password.
 To try the page on a PC without a Pi: `python control_server.py --dry-run --port 9999`.
+
+### Logs view
+
+The **Logs** tab shows this boot's journal for the bowl engine, the classic engine and the web page itself
+(only those three units), refreshing every 2 s; **Pause** freezes it, **Copy** copies it, and lines containing
+"error" or "failed" are red. To keep logs in RAM (nothing written to the SD card, erased on every reboot):
+
+```bash
+sudo install -D -m 0644 pi/journald/90-plantsynth-volatile.conf /etc/systemd/journald.conf.d/90-plantsynth-volatile.conf &&
+sudo systemctl restart systemd-journald
+```
+
+The service user must be allowed to read the journal. Check with `groups`; if `systemd-journal` (or `adm`)
+isn't listed, run `sudo usermod -aG systemd-journal psadmin` (use your username, the one in `plantui.service`),
+then `sudo systemctl restart plantui`.
 
 ### Finding the address
 

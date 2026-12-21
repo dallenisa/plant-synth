@@ -212,6 +212,80 @@
       });
   }
 
+  // ---------------------------------------------------------------- logs
+  var logTimer = null, logPaused = false, logBusy = false, logText = "";
+
+  function showView(v) {
+    var logs = v === "logs";
+    $("view-controls").hidden = logs;
+    $("view-logs").hidden = !logs;
+    document.body.classList.toggle("view-logs", logs);
+    ["controls", "logs"].forEach(function (n) { $("tab-" + n).setAttribute("aria-selected", n === v ? "true" : "false"); });
+    clearInterval(logTimer);
+    logTimer = null;
+    if (logs) {
+      loadLogs(true);
+      logTimer = setInterval(function () { if (!logPaused && !document.hidden) loadLogs(false); }, 2000);
+    }
+  }
+
+  function loadLogs(force) {
+    if (logBusy) return;
+    logBusy = true;
+    var box = $("log-box");
+    fetch("/api/logs?lines=300&unit=" + encodeURIComponent($("log-unit").value), { cache: "no-store" })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) {
+        if (!r.ok || j.ok === false) throw new Error(j.error || ("HTTP " + r.status));
+        return j;
+      }); })
+      .then(function (j) {
+        var text = j.lines.join("\n");
+        if (!force && text === logText) return;
+        logText = text;
+        var atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
+        var top = box.scrollTop;
+        box.textContent = "";
+        if (!j.lines.length) box.textContent = "(no log lines yet)";
+        j.lines.forEach(function (l, i) {
+          var span = document.createElement("span");
+          if (/error|failed/i.test(l)) span.className = "err";
+          span.textContent = l + (i < j.lines.length - 1 ? "\n" : "");
+          box.appendChild(span);
+        });
+        box.scrollTop = atBottom || force ? box.scrollHeight : top;   // stick to the bottom unless scrolled up
+        $("log-note").textContent = "This boot only; the log lives in RAM and is erased on reboot.";
+      })
+      .catch(function (e) {
+        var hint = /permission|not seen|no journal|access/i.test(e.message) ? " (is the service user in the systemd-journal group?)" : "";
+        $("log-note").textContent = "Couldn't read logs: " + e.message + hint;
+      })
+      .then(function () { logBusy = false; });
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll(".tabs button"), function (b) {
+    b.addEventListener("click", function () { showView(b.dataset.view); });
+  });
+  $("log-unit").addEventListener("change", function () { loadLogs(true); });
+  $("log-pause").addEventListener("click", function () {
+    logPaused = !logPaused;
+    $("log-pause").setAttribute("aria-pressed", logPaused ? "true" : "false");
+    $("log-pause").textContent = logPaused ? "Resume" : "Pause";
+    if (!logPaused) loadLogs(false);
+  });
+  $("log-copy").addEventListener("click", function () {
+    var done = function () { toast("Copied"); };
+    var fallback = function () {
+      var ta = document.createElement("textarea");
+      ta.value = logText;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy") ? done() : toast("Copy failed", true); } catch (e) { toast("Copy failed", true); }
+      document.body.removeChild(ta);
+    };
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(logText).then(done, fallback);
+    else fallback();       // plain http://<pi>:9999 isn't a secure context
+  });
+
   api("GET", "/api/settings").then(adopt).catch(function (e) { toast("Couldn't load settings: " + e.message, true); });
   poll();
   setInterval(poll, 1000);

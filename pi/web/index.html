@@ -14,6 +14,11 @@
     <h1>Plant Singing Bowl</h1>
   </header>
 
+  <nav class="tabs" role="tablist" aria-label="View">
+    <button type="button" role="tab" id="tab-controls" data-view="controls" aria-selected="true">Controls</button>
+    <button type="button" role="tab" id="tab-logs" data-view="logs" aria-selected="false">Logs</button>
+  </nav>
+
   <section class="card" id="status" aria-live="off">
     <div class="status-top">
       <span class="dot" id="dot"></span>
@@ -34,8 +39,26 @@
     </div>
   </section>
 
-  <div id="groups" class="groups"></div>
-  <p class="muted note">Anyone on this Wi-Fi can use this page. “Save &amp; apply” restarts the bowl engine, so the sound pauses for a few seconds.</p>
+  <div id="view-controls">
+    <div id="groups" class="groups"></div>
+    <p class="muted note">Anyone on this Wi-Fi can use this page. “Save &amp; apply” restarts the bowl engine, so the sound pauses for a few seconds.</p>
+  </div>
+
+  <section id="view-logs" class="card logs" hidden>
+    <div class="log-tools">
+      <label class="visually-hidden" for="log-unit">Log source</label>
+      <select id="log-unit">
+        <option value="bowl">Bowl</option>
+        <option value="classic">Classic</option>
+        <option value="ui">Web page</option>
+        <option value="all">All</option>
+      </select>
+      <button type="button" id="log-pause" aria-pressed="false">Pause</button>
+      <button type="button" id="log-copy">Copy</button>
+    </div>
+    <pre id="log-box" tabindex="0" aria-label="Log lines">Loading…</pre>
+    <p class="muted note" id="log-note">This boot only; the log lives in RAM and is erased on reboot.</p>
+  </section>
 </main>
 
 <div class="bar" id="bar">

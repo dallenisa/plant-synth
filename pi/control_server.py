@@ -29,6 +29,9 @@ WEB = os.path.join(HERE, "web")
 
 SERVICES = {"bowl": "plantbowl", "classic": "plantsynth"}     # the only units this server may touch
 SYSTEMCTL = ["sudo", "-n", "/usr/bin/systemctl"]               # see sudoers.d/plantui
+LOG_UNITS = {"bowl": ["plantbowl"], "classic": ["plantsynth"], "ui": ["plantui"],
+             "all": ["plantbowl", "plantsynth", "plantui"]}    # the only units whose logs may be read
+LOG_DEFAULT, LOG_MAX = 200, 2000
 STALE_AFTER = 3.5                                              # s without a status.json update
 
 # key, group, default, min, max, step, help -- ranges and wording follow README.md's settings table
@@ -227,6 +230,17 @@ def create_app(settings_path, status_path, dry_run=False):
             return False, str(e)
         return r.returncode == 0, (r.stderr or r.stdout).strip()
 
+    def unit_exists(unit):
+        """True if systemd knows the unit (LoadState=loaded). The unit name is always one of SERVICES."""
+        if dry_run:
+            return True
+        try:
+            r = subprocess.run(["systemctl", "show", "-p", "LoadState", "--value", unit],
+                               capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return r.returncode == 0 and r.stdout.strip() == "loaded"
+
     def active_engine():
         for name, unit in SERVICES.items():
             if unit_state(unit) == "active":
@@ -318,13 +332,23 @@ def create_app(settings_path, status_path, dry_run=False):
             name = body().get("engine")
             if name not in SERVICES:
                 return err('engine must be "bowl" or "classic"')
+            target = SERVICES[name]
             other = SERVICES["classic" if name == "bowl" else "bowl"]
+            if not unit_exists(target):                   # check first: never stop the other engine for nothing
+                return err("%s.service isn't installed on this Pi, so nothing was changed" % target, 404)
+            other_was_active = unit_state(other) == "active"
             ok1, m1 = systemctl("stop", other)            # one engine at a time: both use the sound card
-            ok2, m2 = systemctl("restart", SERVICES[name])
+            if not ok1:
+                return err("couldn't stop %s: %s" % (other, m1 or "unknown error"), 500)
+            ok2, m2 = systemctl("restart", target)
+            if not ok2:
+                msg = "couldn't start %s: %s" % (target, m2 or "unknown error")
+                if other_was_active:                      # never leave silence
+                    ok3, m3 = systemctl("start", other)
+                    msg += ("; restarted %s" % other) if ok3 else ("; ALSO couldn't restart %s: %s" % (other, m3 or "unknown error"))
+                return err(msg, 500)
         except ValueError as e:
             return err(str(e))
-        if not (ok1 and ok2):
-            return err("systemctl failed: %s" % (m1 or m2 or "unknown error"), 500)
         return jsonify({"ok": True, "engine": name})
 
     @app.post("/api/restart")
@@ -339,6 +363,41 @@ def create_app(settings_path, status_path, dry_run=False):
         if not ok:
             return err("systemctl failed: %s" % (msg or "unknown error"), 500)
         return jsonify({"ok": True, "engine": name})
+
+    @app.get("/api/logs")
+    def logs():
+        unit = request.args.get("unit", "all")
+        if unit not in LOG_UNITS:
+            return err("unit must be one of: " + ", ".join(LOG_UNITS))
+        try:
+            n = int(request.args.get("lines", LOG_DEFAULT))
+        except ValueError:
+            return err("lines must be a whole number")
+        n = min(LOG_MAX, max(1, n))
+        if dry_run:
+            now = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+            sample = [
+                "%s pi plantbowl[812]: bowl engine started (input: live)" % now,
+                "%s pi plantbowl[812]: sensor connected on /dev/ttyACM0" % now,
+                "%s pi plantsynth[640]: Failed to open audio device (busy)" % now,
+                "%s pi plantui[455]: Control page on http://0.0.0.0:9999" % now,
+                "%s pi plantbowl[812]: ERROR: no plant signal for 30 s" % now,
+            ]
+            keep = {"plantbowl": "plantbowl[", "plantsynth": "plantsynth[", "plantui": "plantui["}
+            want = [keep[u] for u in LOG_UNITS[unit]]
+            lines = [l for l in sample if any(w in l for w in want)][-n:]
+            return jsonify({"ok": True, "unit": unit, "lines": lines})
+        cmd = ["journalctl", "-b", "--no-pager", "-o", "short-iso", "-n", str(n)]
+        for u in LOG_UNITS[unit]:
+            cmd += ["-u", u]
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=10)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return err("couldn't run journalctl: %s" % e, 500)
+        if r.returncode != 0:
+            return err("journalctl failed: %s" % (r.stderr.strip() or "unknown error"), 500)
+        lines = [l for l in r.stdout.splitlines() if not l.startswith("-- ")]
+        return jsonify({"ok": True, "unit": unit, "lines": lines})
 
     @app.get("/api/status")
     def status():

@@ -6,3 +6,6 @@
 *.csv
 __pycache__/
 *.pyc
+status.json
+status.json.tmp
+*.prev.txt

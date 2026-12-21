@@ -1,0 +1,10 @@
+# Lets the web control page (service user "plantsynth") restart the two engines, and nothing else.
+# Install:  sudo install -m 0440 -o root -g root plantui /etc/sudoers.d/plantui
+#           sudo visudo -c        (must say "parsed OK")
+# Change "plantsynth" to your Pi username if it differs.
+plantsynth ALL=(root) NOPASSWD: /usr/bin/systemctl restart plantbowl, \
+    /usr/bin/systemctl start plantbowl, \
+    /usr/bin/systemctl stop plantbowl, \
+    /usr/bin/systemctl restart plantsynth, \
+    /usr/bin/systemctl start plantsynth, \
+    /usr/bin/systemctl stop plantsynth

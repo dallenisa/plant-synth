@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#14181c">
+<title>Plant Singing Bowl</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>Plant Singing Bowl</h1>
+  </header>
+
+  <section class="card" id="status" aria-live="off">
+    <div class="status-top">
+      <span class="dot" id="dot"></span>
+      <strong id="state">Connecting…</strong>
+      <span class="muted" id="age"></span>
+    </div>
+    <dl class="stats">
+      <div><dt>Reading</dt><dd id="s-reading">–</dd><small id="s-range"></small></div>
+      <div><dt>Preset</dt><dd id="s-preset">–</dd><small id="s-pname"></small></div>
+      <div class="wide"><dt>Rub</dt><dd><span class="meter"><i id="m-rub"></i></span><b id="s-rub">–</b></dd></div>
+      <div class="wide"><dt>Brightness</dt><dd><span class="meter"><i id="m-bri"></i></span><b id="s-bri">–</b></dd></div>
+      <div><dt>CPU</dt><dd id="s-cpu">–</dd></div>
+      <div><dt>Last event</dt><dd id="s-event">–</dd></div>
+    </dl>
+    <div class="engine" role="group" aria-label="Engine">
+      <button type="button" data-engine="bowl">Bowl engine</button>
+      <button type="button" data-engine="classic">Classic engine</button>
+    </div>
+  </section>
+
+  <div id="groups" class="groups"></div>
+  <p class="muted note">Anyone on this Wi-Fi can use this page. “Save &amp; apply” restarts the bowl engine, so the sound pauses for a few seconds.</p>
+</main>
+
+<div class="bar" id="bar">
+  <button type="button" id="undo" class="ghost" disabled>Undo</button>
+  <button type="button" id="reset" class="ghost">Reset</button>
+  <button type="button" id="save" class="primary">Save &amp; apply</button>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>

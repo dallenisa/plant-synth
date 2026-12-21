@@ -24,6 +24,154 @@ PREVIEW_SECONDS = 20.0
 CRYSTAL, TIBETAN, CRYSTAL_DRONE, TIBETAN_DRONE, BINAURAL_DRONE = range(5)
 
 
+# ------------------------------------------------------------------ classic engine routing (schema version 2)
+VERSION = 2
+MELODY_CH, DRONE_CH, DRUM_CH = 0, 1, 9          # 0-based MIDI channels: the board's melody / drone, and GM drums (10)
+
+SCALES = [                                       # named scales offered by the page (the file stores root + intervals)
+    {"id": "major", "name": "Major", "intervals": [0, 2, 4, 5, 7, 9, 11]},
+    {"id": "minor", "name": "Natural minor", "intervals": [0, 2, 3, 5, 7, 8, 10]},
+    {"id": "major_pentatonic", "name": "Major pentatonic", "intervals": [0, 2, 4, 7, 9]},
+    {"id": "minor_pentatonic", "name": "Minor pentatonic", "intervals": [0, 3, 5, 7, 10]},
+    {"id": "dorian", "name": "Dorian", "intervals": [0, 2, 3, 5, 7, 9, 10]},
+    {"id": "mixolydian", "name": "Mixolydian", "intervals": [0, 2, 4, 5, 7, 9, 10]},
+    {"id": "whole_tone", "name": "Whole tone", "intervals": [0, 2, 4, 6, 8, 10]},
+    {"id": "blues", "name": "Blues", "intervals": [0, 3, 5, 6, 7, 10]},
+    {"id": "chromatic", "name": "Chromatic", "intervals": list(range(12))},
+]
+
+CURVES = ("linear", "soft", "hard")
+# what a CC from the board can be sent to (number = the MIDI CC it becomes; pitch_bend is not a CC)
+CC_TARGETS = {"off": None, "vibrato": 1, "volume": 7, "expression": 11, "filter": 74, "reverb": 91,
+              "chorus": 93, "pan": 10, "pitch_bend": "bend"}
+CC_NEUTRAL = {"vibrato": 0, "volume": 100, "expression": 127, "filter": 64, "reverb": 40, "chorus": 0, "pan": 64}
+CC_SOURCES = {"cc1": (MELODY_CH, 1), "cc11": (DRONE_CH, 11)}     # what the board sends: CC1 on the melody channel, CC11 on the drone's
+DEFAULT_DRUM_NOTES = [36, 38, 42, 45, 47, 51, 49]               # kick, snare, closed hat, low tom, mid tom, ride, crash
+DRUM_KITS = [(0, "Standard"), (8, "Room"), (16, "Power"), (24, "Electronic"), (25, "TR-808"), (32, "Jazz"),
+             (40, "Brush"), (48, "Orchestra"), (56, "SFX")]      # GM drum-kit programs in bank 128
+DRUM_NAMES = {
+    27: "High Q", 28: "Slap", 29: "Scratch Push", 30: "Scratch Pull", 31: "Sticks", 32: "Square Click",
+    33: "Metronome Click", 34: "Metronome Bell", 35: "Acoustic Bass Drum", 36: "Bass Drum 1", 37: "Side Stick",
+    38: "Acoustic Snare", 39: "Hand Clap", 40: "Electric Snare", 41: "Low Floor Tom", 42: "Closed Hi-Hat",
+    43: "High Floor Tom", 44: "Pedal Hi-Hat", 45: "Low Tom", 46: "Open Hi-Hat", 47: "Low-Mid Tom",
+    48: "Hi-Mid Tom", 49: "Crash Cymbal 1", 50: "High Tom", 51: "Ride Cymbal 1", 52: "Chinese Cymbal",
+    53: "Ride Bell", 54: "Tambourine", 55: "Splash Cymbal", 56: "Cowbell", 57: "Crash Cymbal 2", 58: "Vibraslap",
+    59: "Ride Cymbal 2", 60: "Hi Bongo", 61: "Low Bongo", 62: "Mute Hi Conga", 63: "Open Hi Conga",
+    64: "Low Conga", 65: "High Timbale", 66: "Low Timbale", 67: "High Agogo", 68: "Low Agogo", 69: "Cabasa",
+    70: "Maracas", 71: "Short Whistle", 72: "Long Whistle", 73: "Short Guiro", 74: "Long Guiro", 75: "Claves",
+    76: "Hi Wood Block", 77: "Low Wood Block", 78: "Mute Cuica", 79: "Open Cuica", 80: "Mute Triangle",
+    81: "Open Triangle", 82: "Shaker", 83: "Jingle Bell", 84: "Bell Tree", 85: "Castanets", 86: "Mute Surdo",
+    87: "Open Surdo",
+}
+MAX_DRUM_NOTES = 12
+
+
+def default_routing(melody_font="gm"):
+    """The routing that reproduces the sound from before routing existed: the board's notes as sent;
+    CC1 -> vibrato (off for bowl sounds, which wobble); CC11 -> expression; for bowl sounds the melody
+    velocity is lifted to 60-127 so soft notes stay audible."""
+    bowls = melody_font == "bowls"
+    return {
+        "scale": None,
+        "transpose": 0,
+        "melody_octave_range": None,
+        "velocity": {"min": 60 if bowls else 0, "max": 127, "curve": "linear"},
+        "cc_map": {
+            "cc1": {"target": "off" if bowls else "vibrato", "min": 0, "max": 127, "invert": False, "bend": 2},
+            "cc11": {"target": "expression", "min": 0, "max": 127, "invert": False, "bend": 2},
+        },
+        "drums": {"enabled": False, "kit_program": 0, "notes": list(DEFAULT_DRUM_NOTES)},
+    }
+
+
+def routing_of(preset):
+    """A preset's routing, with the defaults if it has none (a version 1 preset)."""
+    c = preset["classic"]
+    return c.get("routing") or default_routing(c["melody"]["font"])
+
+
+# ---- the routing maths (pure functions, used by the engine and tested on their own)
+def snap_to_scale(note, root, intervals):
+    """The nearest note of the scale (root = pitch class 0-11, intervals = semitones above the root), staying
+    inside MIDI notes 0-127; a note exactly between two scale notes goes down. Any note, any octave."""
+    pcs = {(root + i) % 12 for i in intervals}
+    if not pcs:
+        return note
+    for d in range(0, 13):
+        if note - d >= 0 and (note - d) % 12 in pcs:
+            return note - d
+        if note + d <= 127 and (note + d) % 12 in pcs:
+            return note + d
+    return note
+
+
+def scale_degree(note, scale):
+    """Index (0 = the root) of a scale note among the scale's notes, by pitch class. With no scale the
+    pitch class itself (C = 0 ... B = 11). The note should already have been snapped."""
+    if scale is None:
+        return note % 12
+    order = sorted(scale["intervals"])
+    rel = (note - scale["root"]) % 12
+    return order.index(rel) if rel in order else min(range(len(order)), key=lambda k: abs(order[k] - rel))
+
+
+def fit_range(note, low, high):
+    """Move a note by whole octaves into low..high (keeping its pitch class); if the range is shorter than
+    an octave and has no such note, the nearest bound."""
+    while note > high and note - 12 >= low:
+        note -= 12
+    while note < low and note + 12 <= high:
+        note += 12
+    return max(low, min(high, note))
+
+
+def velocity_out(vel, v):
+    """Melody velocity (1-127) through the preset's {min, max, curve}. linear with 0-127 is exactly the identity,
+    and linear with 60-127 is exactly the old bowl rule 60 + vel * 67 // 127."""
+    lo, hi = v["min"], v["max"]
+    if v["curve"] == "linear":
+        out = lo + vel * (hi - lo) // 127
+    else:
+        x = vel / 127.0
+        x = x ** (0.6 if v["curve"] == "soft" else 1.6)       # soft: quiet playing gets louder; hard: needs a firmer touch
+        out = lo + int((hi - lo) * x + 0.5)
+    return max(1, min(127, out))
+
+
+def route_note(note, vel, routing):
+    """A melody note through the routing. Returns (channel, note, velocity), 0-based channel."""
+    v = velocity_out(vel, routing["velocity"])
+    scale = routing["scale"]
+    if scale is not None:
+        note = snap_to_scale(note, scale["root"], scale["intervals"])
+    d = routing["drums"]
+    if d["enabled"]:
+        return DRUM_CH, d["notes"][scale_degree(note, scale) % len(d["notes"])], v
+    note += routing["transpose"]
+    r = routing["melody_octave_range"]
+    if r is not None:
+        note = fit_range(note, r["low"], r["high"])
+    return MELODY_CH, max(0, min(127, note)), v
+
+
+def is_identity(routing):
+    """True if melody notes pass through unchanged (velocity and CCs don't count)."""
+    return (routing["scale"] is None and routing["transpose"] == 0 and routing["melody_octave_range"] is None
+            and not routing["drums"]["enabled"])
+
+
+def scale_cc(value, m):
+    """A CC value 0-127 through {min, max, invert}: 0..127 maps onto min..max (invert flips it first)."""
+    if m["invert"]:
+        value = 127 - value
+    return max(0, min(127, int(round(m["min"] + value * (m["max"] - m["min"]) / 127.0))))
+
+
+def bend_value(out, semitones=None):
+    """A 0-127 value as a signed 14-bit pitch bend: 64 is no bend, 0 / 127 the extremes."""
+    return max(-8192, min(8191, (out - 64) * 8192 // 64))
+
+
 # ------------------------------------------------------------------ defaults
 def _bowl(material, pitch_class, companions, binaural):
     return {"material": material, "pitch_class": pitch_class, "companions": list(companions), "binaural": binaural}
@@ -33,10 +181,16 @@ def _inst(font, program, bank=0):
     return {"font": font, "bank": bank, "program": program}
 
 
+def _with_routing(presets):
+    for p in presets:
+        p["classic"]["routing"] = default_routing(p["classic"]["melody"]["font"])
+    return presets
+
+
 def defaults(melody=11, drone=89):
     """The built-in presets: the same sounds the two engines had hard-coded before presets.json existed.
     `melody` / `drone` are the General MIDI programs of preset 1's classic sound (vibraphone, warm pad)."""
-    return copy.deepcopy([
+    return _with_routing(copy.deepcopy([
         {"name": "Original - Tibetan bowl", "colour": "#e8b04b",
          "bowl": _bowl("metal", None, (7, 12), False),
          "classic": {"melody": _inst("gm", melody), "drone": _inst("gm", drone)}},
@@ -55,7 +209,7 @@ def defaults(melody=11, drone=89):
         {"name": "Triad - crystal C-E-G, binaural hum", "colour": "#f2c94c",
          "bowl": _bowl("crystal", 0, (4, 7), True),
          "classic": {"melody": _inst("bowls", CRYSTAL), "drone": _inst("bowls", BINAURAL_DRONE)}},
-    ])
+    ]))
 
 
 # ------------------------------------------------------------------ validation
@@ -110,8 +264,108 @@ def _instrument(obj, where, errs, allow_none):
     return {"font": obj["font"], "bank": obj["bank"], "program": obj["program"]} if ok else None
 
 
+def _int_in(v, lo, hi):
+    return _is_int(v) and lo <= v <= hi
+
+
+def _routing(obj, where, errs, font):
+    """Validate a classic.routing block. Missing parts take their defaults. Returns the full block or None."""
+    base = default_routing(font)
+    n0 = len(errs)
+    if not isinstance(obj, dict):
+        errs.append("%s: must be an object" % where)
+        return None
+    _keys(obj, where, (), errs, optional=tuple(base))
+    out = copy.deepcopy(base)
+    if "scale" in obj:
+        sc = obj["scale"]
+        if sc is None:
+            out["scale"] = None
+        elif _keys(sc, where + ".scale", ("root", "intervals"), errs):
+            ok = True
+            if not _int_in(sc["root"], 0, 11):
+                errs.append("%s.scale.root: must be a whole number 0-11 (0 = C)" % where)
+                ok = False
+            iv = sc["intervals"]
+            if (not isinstance(iv, list) or not 1 <= len(iv) <= 12 or not all(_int_in(i, 0, 11) for i in iv)
+                    or len(set(iv)) != len(iv)):
+                errs.append("%s.scale.intervals: must be 1-12 different semitone numbers 0-11" % where)
+                ok = False
+            if ok:
+                out["scale"] = {"root": sc["root"], "intervals": sorted(iv)}
+    if "transpose" in obj:
+        if not _int_in(obj["transpose"], -24, 24):
+            errs.append("%s.transpose: must be a whole number of semitones -24 to 24" % where)
+        else:
+            out["transpose"] = obj["transpose"]
+    if "melody_octave_range" in obj:
+        r = obj["melody_octave_range"]
+        if r is None:
+            out["melody_octave_range"] = None
+        elif _keys(r, where + ".melody_octave_range", ("low", "high"), errs):
+            if not (_int_in(r["low"], 0, 127) and _int_in(r["high"], 0, 127)):
+                errs.append("%s.melody_octave_range: low and high must be MIDI notes 0-127" % where)
+            elif r["low"] > r["high"]:
+                errs.append("%s.melody_octave_range: low must not be above high" % where)
+            else:
+                out["melody_octave_range"] = {"low": r["low"], "high": r["high"]}
+    if "velocity" in obj:
+        v = obj["velocity"]
+        if _keys(v, where + ".velocity", ("min", "max", "curve"), errs):
+            if not (_int_in(v["min"], 0, 127) and _int_in(v["max"], 0, 127)):
+                errs.append("%s.velocity: min and max must be whole numbers 0-127" % where)
+            elif v["min"] > v["max"]:
+                errs.append("%s.velocity: min must not be above max" % where)
+            elif v["curve"] not in CURVES:
+                errs.append('%s.velocity.curve: must be "linear", "soft" or "hard"' % where)
+            else:
+                out["velocity"] = {"min": v["min"], "max": v["max"], "curve": v["curve"]}
+    if "cc_map" in obj:
+        cm = obj["cc_map"]
+        if _keys(cm, where + ".cc_map", (), errs, optional=tuple(CC_SOURCES)):
+            for src in CC_SOURCES:
+                if src not in cm:
+                    continue
+                w = "%s.cc_map.%s" % (where, src)
+                m = cm[src]
+                if not _keys(m, w, ("target",), errs, optional=("min", "max", "invert", "bend")):
+                    continue
+                cur = dict(out["cc_map"][src], **{k: m[k] for k in m if k != "target"})
+                cur["target"] = m["target"]
+                bad = False
+                if m["target"] not in CC_TARGETS:
+                    errs.append("%s.target: must be one of %s" % (w, ", ".join(CC_TARGETS)))
+                    bad = True
+                if not (_int_in(cur["min"], 0, 127) and _int_in(cur["max"], 0, 127)):
+                    errs.append("%s: min and max must be whole numbers 0-127" % w)
+                    bad = True
+                if not isinstance(cur["invert"], bool):
+                    errs.append("%s.invert: must be true or false" % w)
+                    bad = True
+                if not _int_in(cur["bend"], 1, 12):
+                    errs.append("%s.bend: pitch bend range must be 1-12 semitones" % w)
+                    bad = True
+                if not bad:
+                    out["cc_map"][src] = {"target": cur["target"], "min": cur["min"], "max": cur["max"],
+                                          "invert": cur["invert"], "bend": cur["bend"]}
+    if "drums" in obj:
+        d = obj["drums"]
+        if _keys(d, where + ".drums", (), errs, optional=("enabled", "kit_program", "notes")):
+            cur = dict(out["drums"], **d)
+            if not isinstance(cur["enabled"], bool):
+                errs.append("%s.drums.enabled: must be true or false" % where)
+            elif not _int_in(cur["kit_program"], 0, 127):
+                errs.append("%s.drums.kit_program: must be a GM drum-kit program 0-127 (0 = Standard)" % where)
+            elif (not isinstance(cur["notes"], list) or not 1 <= len(cur["notes"]) <= MAX_DRUM_NOTES
+                  or not all(_int_in(n, 0, 127) for n in cur["notes"])):
+                errs.append("%s.drums.notes: must be 1-%d GM drum note numbers (0-127)" % (where, MAX_DRUM_NOTES))
+            else:
+                out["drums"] = {"enabled": cur["enabled"], "kit_program": cur["kit_program"], "notes": list(cur["notes"])}
+    return out if len(errs) == n0 else None
+
+
 def validate(data):
-    """Check a parsed presets document ({"version": 1, "presets": [six presets]}).
+    """Check a parsed presets document ({"version": 2, "presets": [six presets]}); version 1 files (no routing) load too.
     Returns the cleaned list of six presets, or raises PresetError listing every problem."""
     errs = []
     if not isinstance(data, dict):
@@ -119,8 +373,9 @@ def validate(data):
     for k in data:
         if k not in ("version", "presets"):
             errs.append("unknown top-level key %r" % k)
-    if data.get("version", 1) != 1:
-        errs.append("version: only version 1 is understood")
+    version = data.get("version", VERSION)
+    if version not in (1, 2):
+        errs.append("version: only versions 1 and 2 are understood")
     plist = data.get("presets")
     if not isinstance(plist, list) or len(plist) != N_PRESETS:
         errs.append('"presets" must be a list of exactly %d presets' % N_PRESETS)
@@ -155,9 +410,19 @@ def validate(data):
                 errs.append("%s.bowl.binaural: must be true or false" % w)
         classic = p["classic"]
         mel = drone = None
-        if _keys(classic, w + ".classic", ("melody", "drone"), errs):
+        routing = None
+        if _keys(classic, w + ".classic", ("melody", "drone"), errs, optional=("routing",)):
             mel = _instrument(classic["melody"], w + ".classic.melody", errs, False)
             drone = _instrument(classic["drone"], w + ".classic.drone", errs, True)
+            font = mel["font"] if mel else "gm"
+            if "routing" in classic:
+                if version < 2:
+                    errs.append('%s.classic.routing: needs "version": 2 at the top of the file' % w)
+                else:
+                    routing = _routing(classic["routing"], w + ".classic.routing", errs, font)
+            else:
+                routing = default_routing(font)
+        p = dict(p, _routing=routing)
         out.append(p)
     if errs:
         raise PresetError(errs)
@@ -169,13 +434,14 @@ def validate(data):
             "bowl": {"material": p["bowl"]["material"], "pitch_class": p["bowl"]["pitch_class"],
                      "companions": list(p["bowl"]["companions"]), "binaural": p["bowl"]["binaural"]},
             "classic": {"melody": {k: c["melody"][k] for k in ("font", "bank", "program")},
-                        "drone": None if c["drone"] is None else {k: c["drone"][k] for k in ("font", "bank", "program")}},
+                        "drone": None if c["drone"] is None else {k: c["drone"][k] for k in ("font", "bank", "program")},
+                        "routing": p["_routing"]},
         })
     return clean
 
 
 def document(presets):
-    return {"version": 1, "presets": presets}
+    return {"version": VERSION, "presets": presets}
 
 
 def dumps(presets):
@@ -206,6 +472,17 @@ def load(path):
     except PresetError as e:
         shown = "; ".join(e.errors[:4]) + ("; and %d more" % (len(e.errors) - 4) if len(e.errors) > 4 else "")
         return defaults(), "%s is invalid: %s" % (os.path.basename(path), shown)
+
+
+def write_status(path, data):
+    """Write a status JSON atomically (temp file, then rename). A convenience: never raises."""
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w") as f:
+            json.dump(data, f)
+        os.replace(tmp, path)
+    except OSError:
+        pass
 
 
 def atomic_write(path, text):

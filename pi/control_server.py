@@ -17,6 +17,7 @@ There is NO login: anyone on the same network can use it. Don't expose the port 
 --dry-run doesn't touch systemd (it pretends), for trying the page on a PC.
 """
 import argparse
+import logging
 import json
 import math
 import os
@@ -462,7 +463,7 @@ def create_app(settings_path, status_path, dry_run=False, presets_path=None, bow
     def put_presets():
         try:
             data = body()
-            clean_list = pst.validate({"version": 1, "presets": data.get("presets")})
+            clean_list = pst.validate({"version": pst.VERSION, "presets": data.get("presets")})
             pstore.save(clean_list)
         except pst.PresetError as e:
             return presets_error(e)
@@ -511,6 +512,11 @@ def create_app(settings_path, status_path, dry_run=False, presets_path=None, bow
             "drums": pst.DRUM_KIT,
             "bowls": bowls,
             "bowls_note": bowls_note,
+            # for the classic engine's routing editor
+            "scales": pst.SCALES,
+            "drum_notes": [{"note": n, "name": nm} for n, nm in sorted(pst.DRUM_NAMES.items())],
+            "drum_kits": [{"program": n, "name": nm} for n, nm in pst.DRUM_KITS],
+            "cc_targets": list(pst.CC_TARGETS),
         })
 
     @app.post("/api/preview")
@@ -591,6 +597,12 @@ def create_app(settings_path, status_path, dry_run=False, presets_path=None, bow
     return app
 
 
+def quiet_request_log():
+    """Stop werkzeug logging one INFO line per request (the page polls every second or two, which
+    floods journald). Warnings and errors still appear; set before app.run so werkzeug keeps the level."""
+    logging.getLogger("werkzeug").setLevel(logging.WARNING)
+
+
 def main():
     ap = argparse.ArgumentParser(description="Web control page for the singing-bowl engine.")
     ap.add_argument("--port", type=int, default=9999)
@@ -604,6 +616,7 @@ def main():
     args = ap.parse_args()
     app = create_app(args.settings, args.status, args.dry_run, args.presets, args.bowls, args.control_port)
     print("Control page on http://%s:%d  (settings: %s)" % (args.host, args.port, args.settings), flush=True)
+    quiet_request_log()
     app.run(host=args.host, port=args.port, threaded=True)
 
 

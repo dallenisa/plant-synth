@@ -21,7 +21,7 @@ def doc(mutate=None):
     p = pst.defaults()
     if mutate:
         mutate(p)
-    return {"version": 1, "presets": p}
+    return {"version": 2, "presets": p}
 
 
 class Validation(unittest.TestCase):
@@ -95,7 +95,7 @@ class Validation(unittest.TestCase):
         self.assertIn("exactly 6", self.errors(data={"presets": pst.defaults()[:5]}))
         self.assertIn("exactly 6", self.errors(data={"presets": "x"}))
         self.assertIn("JSON object", self.errors(data=[1]))
-        self.assertIn("version", self.errors(data={"version": 2, "presets": pst.defaults()}))
+        self.assertIn("version", self.errors(data={"version": 3, "presets": pst.defaults()}))
         self.assertIn("unknown top-level key", self.errors(data={"presets": pst.defaults(), "x": 1}))
 
     def test_name_is_trimmed_and_colour_lowercased(self):

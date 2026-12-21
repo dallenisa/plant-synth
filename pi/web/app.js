@@ -180,6 +180,7 @@
     var dot = $("dot"), st = j.status;
     engine = j.engine;
     lastStatus = st;
+    paintMidi(j);
     $("boot-note").textContent = j.boot ? "Starts at boot: " + (j.boot === "bowl" ? "Bowl" : "Classic") + " engine." : "";
     markEngine();
     $("age").textContent = "";
@@ -200,10 +201,13 @@
       $("state").textContent = "Bowl running";
     }
     var live = j.engine === "bowl" && st;
+    var play = j.engine && st && st.preset ? st : null;          // either engine reports preset + preset_name
+    playing = play ? play.preset : null;
+    markPlaying();
     $("s-reading").textContent = live && st.reading != null ? st.reading.toFixed(3) : "–";
     $("s-range").textContent = live && st.range ? "range " + st.range[0].toFixed(3) + "–" + st.range[1].toFixed(3) : "";
-    $("s-preset").textContent = live ? st.preset : "–";
-    $("s-pname").textContent = live ? st.preset_name : "";
+    $("s-preset").textContent = play ? play.preset : "–";
+    $("s-pname").textContent = play ? play.preset_name : "";
     $("s-rub").textContent = live ? st.rub.toFixed(2) : "–";
     $("m-rub").style.width = live ? Math.round(100 * Math.min(1, st.rub)) + "%" : "0";
     $("s-bri").textContent = live ? st.brightness.toFixed(2) : "–";
@@ -265,13 +269,19 @@
   }
 
   function openPresets() {
-    if (!inst) {
-      api("GET", "/api/instruments").then(function (d) { inst = d; buildPanels(); if (P) renderList(); if (editing !== null) fillEditor(); })
-        .catch(function (e) { toast("Couldn't load instrument names: " + e.message, true); });
-    }
+    if (!inst) loadInstruments();
     if (!P) {
       api("GET", "/api/presets").then(adoptPresets).catch(function (e) { toast("Couldn't load presets: " + e.message, true); });
     }
+  }
+
+  var instLoading = false;
+  function loadInstruments() {
+    if (instLoading || inst) return;
+    instLoading = true;
+    api("GET", "/api/instruments").then(function (d) { inst = d; buildPanels(); if (P) renderList(); if (editing !== null) fillEditor(); })
+      .catch(function (e) { toast("Couldn't load instrument names: " + e.message, true); })
+      .then(function () { instLoading = false; });
   }
 
   function adoptPresets(d) {
@@ -285,6 +295,25 @@
     if (editing !== null) { draft = clone(P.presets[editing]); fillEditor(); }
   }
 
+  var playing = null;         // preset number (1-6) the running engine reports, or null
+
+  function badge() { return el("span", "playing", "Playing"); }
+
+  // Adds / removes the "Playing" badge from the status poll, without rebuilding the list.
+  function markPlaying() {
+    var cards = document.querySelectorAll("#p-cards .pcard");
+    Array.prototype.forEach.call(cards, function (c, i) {
+      var on = playing === i + 1, b = c.querySelector(".playing");
+      c.classList.toggle("on", on);
+      if (on && !b) c.querySelector("b").appendChild(badge());
+      if (!on && b) b.remove();
+    });
+    var head = document.querySelector("#p-editor .ed-head"), hb = head && head.querySelector(".playing");
+    var here = editing !== null && playing === editing + 1;
+    if (here && !hb) head.appendChild(badge());
+    if (!here && hb) hb.remove();
+  }
+
   function renderList() {
     var box = $("p-cards");
     box.textContent = "";
@@ -295,10 +324,11 @@
       n.style.background = p.colour;
       b.appendChild(n);
       b.appendChild(el("b", null, p.name));
-      b.appendChild(el("small", null, bowlSummary(p) + " · " + instName(p.classic.melody)));
+      b.appendChild(el("small", null, bowlSummary(p) + " · " + instName(p.classic.melody) + routingSummary(p)));
       b.addEventListener("click", function () { openEditor(i); });
       box.appendChild(b);
     });
+    markPlaying();
   }
 
   // ---- the editor
@@ -310,6 +340,7 @@
     document.body.classList.add("editing");
     ["melody", "drone"].forEach(function (w) { $("panel-" + w).hidden = true; $("pick-" + w).setAttribute("aria-expanded", "false"); });
     fillEditor();
+    markPlaying();
     window.scrollTo(0, 0);
   }
 
@@ -337,6 +368,7 @@
     $("ed-binaural").checked = draft.bowl.binaural;
     fillComps();
     ["melody", "drone"].forEach(function (w) { $("pick-" + w).textContent = instName(draft.classic[w]); });
+    fillRouting();
     $("ed-save").textContent = dirty() ? "Save •" : "Save";
     $("ed-note").textContent = inst && inst.bowls_note && ["melody", "drone"].some(function (w) {
       return draft.classic[w] && draft.classic[w].font === "bowls"; }) ? "Bowls: " + inst.bowls_note + "." : "";
@@ -406,7 +438,9 @@
           b.appendChild(el("span", null, it.name));
           b.appendChild(el("span", null, it.num === "" ? "" : String(it.num)));
           b.addEventListener("click", function () {
+            var before = draft.classic[w];
             draft.classic[w] = it.spec ? clone(it.spec) : null;
+            if (w === "melody" && before.font !== draft.classic.melody.font) syncRoutingDefaults(before.font, draft.classic.melody.font);
             panel.hidden = true;
             $("pick-" + w).setAttribute("aria-expanded", "false");
             fillEditor();
@@ -461,6 +495,269 @@
     $("pick-" + w).setAttribute("aria-expanded", "true");
     if (now) panel.querySelector(".list").scrollTop = Math.max(0, now.offsetTop - 80);
     if (window.matchMedia && window.matchMedia("(hover: hover)").matches) panel._search.focus();
+  }
+
+
+  // ---- classic routing: scale, transpose, velocity, CC map, drums
+  var CC_LABELS = { off: "Off (ignore it)", vibrato: "Vibrato (CC1)", volume: "Volume (CC7)", expression: "Expression (CC11)",
+    filter: "Filter / brightness (CC74)", reverb: "Reverb send (CC91)", chorus: "Chorus send (CC93)", pan: "Pan (CC10)",
+    pitch_bend: "Pitch bend" };
+  var CC_SRC = { cc1: ["CC1 · melody channel", "How far the plant is from its baseline."],
+                 cc11: ["CC11 · drone channel", "The plant's direction of change: a slow swell."] };
+  var FONT_DEFAULTS = { gm: { vmin: 0, cc1: "vibrato" }, bowls: { vmin: 60, cc1: "off" } };
+  var WHITE = [0, 2, 4, 5, 7, 9, 11], BLACK = [[1, 1], [3, 2], [6, 4], [8, 5], [10, 6]];   // black key: [pitch class, white keys to its left]
+
+  function rt() { return draft.classic.routing; }
+  function noteLabel(n) { return NOTES[n % 12] + (Math.floor(n / 12) - 1); }
+
+  function scaleId(sc) {
+    if (!sc) return "off";
+    var hit = inst && inst.scales.filter(function (s) { return same(s.intervals, sc.intervals); })[0];
+    return hit ? hit.id : "custom";
+  }
+  function scaleName(sc) {
+    if (!sc) return "";
+    var id = scaleId(sc), hit = inst && inst.scales.filter(function (s) { return s.id === id; })[0];
+    return NOTES[sc.root] + " " + (hit ? hit.name.toLowerCase() : "custom scale");
+  }
+  function routingSummary(p) {
+    var r = p.classic.routing, bits = [];
+    if (r.scale) bits.push(scaleName(r.scale) || NOTES[r.scale.root] + " scale");
+    if (r.drums.enabled) bits.push("drums");
+    return bits.length ? " · " + bits.join(", ") : "";
+  }
+
+  // when the melody switches between GM and bowls, follow the old defaults (bowls: no vibrato, softer notes
+  // lifted) unless the user had already changed those settings
+  function syncRoutingDefaults(from, to) {
+    var r = rt(), a = FONT_DEFAULTS[from], b = FONT_DEFAULTS[to];
+    if (r.velocity.min === a.vmin && r.velocity.max === 127 && r.velocity.curve === "linear") { r.velocity.min = b.vmin; }
+    if (r.cc_map.cc1.target === a.cc1) { r.cc_map.cc1.target = b.cc1; }
+  }
+
+  function option(sel, value, text) { var o = el("option", null, text); o.value = value; sel.appendChild(o); }
+
+  function fillRouting() {
+    if (!draft || !inst || !inst.scales) return;
+    var r = rt();
+    // scale
+    var sel = $("rt-scale"), root = $("rt-root");
+    if (!sel.options.length) {
+      option(sel, "off", "Off: play the board's notes as sent");
+      inst.scales.forEach(function (s) { option(sel, s.id, s.name); });
+      option(sel, "custom", "Custom (tap the keys)");
+      NOTES.forEach(function (n, i) { option(root, i, n); });
+    }
+    var id = scaleId(r.scale);
+    sel.value = id;
+    $("rt-scale-box").hidden = !r.scale;
+    if (r.scale) { root.value = r.scale.root; buildKeyboard(); }
+    $("rt-scale-note").textContent = r.scale
+      ? "Every note from the board is moved to the nearest note of " + scaleName(r.scale) + " (halfway goes down)."
+      : "The board already plays its own scale; choose one here to re-tune its notes.";
+    // transpose, range
+    $("rt-tr").value = r.transpose;
+    $("rt-tr-val").textContent = (r.transpose > 0 ? "+" : "") + r.transpose + " semitones";
+    var lo = $("rt-low"), hi = $("rt-high");
+    if (!lo.options.length) {
+      for (var n = 12; n <= 120; n++) { option(lo, n, noteLabel(n)); option(hi, n, noteLabel(n)); }
+    }
+    $("rt-range-on").checked = !!r.melody_octave_range;
+    $("rt-range").hidden = !r.melody_octave_range;
+    if (r.melody_octave_range) { lo.value = r.melody_octave_range.low; hi.value = r.melody_octave_range.high; }
+    // velocity
+    $("rt-vmin").value = r.velocity.min;
+    $("rt-vmax").value = r.velocity.max;
+    $("rt-vel-val").textContent = r.velocity.min + "–" + r.velocity.max;
+    Array.prototype.forEach.call($("rt-curve").children, function (b) {
+      b.setAttribute("aria-pressed", b.dataset.v === r.velocity.curve ? "true" : "false");
+    });
+    fillCc();
+    fillDrums();
+  }
+
+  function setScale(sc) { rt().scale = sc; fillRouting(); touched(); }
+
+  function buildKeyboard() {
+    var kbd = $("rt-kbd"), sc = rt().scale;
+    kbd.textContent = "";
+    function key(pc, cls, left, text) {
+      var rel = (pc - sc.root + 12) % 12;
+      var b = el("button", cls, text || "");
+      b.type = "button";
+      b.style.left = left;
+      b.setAttribute("aria-pressed", sc.intervals.indexOf(rel) >= 0 ? "true" : "false");
+      b.setAttribute("aria-label", NOTES[pc]);
+      if (rel === 0) b.classList.add("root");
+      b.addEventListener("click", function () {
+        var iv = sc.intervals.slice(), at = iv.indexOf(rel);
+        if (at >= 0) { if (iv.length === 1) return; iv.splice(at, 1); } else { iv.push(rel); }
+        iv.sort(function (x, y) { return x - y; });
+        setScale({ root: sc.root, intervals: iv });
+      });
+      kbd.appendChild(b);
+    }
+    WHITE.forEach(function (pc, i) { key(pc, "white", "calc(" + (i * 100 / 7) + "% + 1px)", NOTES[pc]); });
+    BLACK.forEach(function (k) { key(k[0], "black", "calc(" + (k[1] * 100 / 7) + "% - " + (30 / 7) + "%)"); });
+  }
+
+  $("rt-scale").addEventListener("change", function () {
+    var v = this.value, cur = rt().scale;
+    if (v === "off") return setScale(null);
+    if (v === "custom") return setScale(cur ? { root: cur.root, intervals: cur.intervals.slice() } : { root: 0, intervals: [0, 2, 4, 5, 7, 9, 11] });
+    var s = inst.scales.filter(function (x) { return x.id === v; })[0];
+    setScale({ root: cur ? cur.root : 0, intervals: s.intervals.slice() });
+  });
+  $("rt-root").addEventListener("change", function () { var c = rt().scale; setScale({ root: parseInt(this.value, 10), intervals: c.intervals.slice() }); });
+  $("rt-tr").addEventListener("input", function () { rt().transpose = parseInt(this.value, 10); fillRouting(); touched(); });
+  $("rt-range-on").addEventListener("change", function () {
+    rt().melody_octave_range = this.checked ? { low: 48, high: 84 } : null;
+    fillRouting(); touched();
+  });
+  function rangeChanged(which) {
+    var r = rt().melody_octave_range, lo = parseInt($("rt-low").value, 10), hi = parseInt($("rt-high").value, 10);
+    if (lo > hi) { if (which === "low") hi = lo; else lo = hi; }
+    r.low = lo; r.high = hi;
+    fillRouting(); touched();
+  }
+  $("rt-low").addEventListener("change", function () { rangeChanged("low"); });
+  $("rt-high").addEventListener("change", function () { rangeChanged("high"); });
+  function velChanged(which) {
+    var v = rt().velocity, lo = parseInt($("rt-vmin").value, 10), hi = parseInt($("rt-vmax").value, 10);
+    if (lo > hi) { if (which === "min") hi = lo; else lo = hi; }
+    v.min = lo; v.max = hi;
+    fillRouting(); touched();
+  }
+  $("rt-vmin").addEventListener("input", function () { velChanged("min"); });
+  $("rt-vmax").addEventListener("input", function () { velChanged("max"); });
+  Array.prototype.forEach.call($("rt-curve").children, function (b) {
+    b.addEventListener("click", function () { rt().velocity.curve = b.dataset.v; fillRouting(); touched(); });
+  });
+
+  // ---- CC rows
+  function fillCc() {
+    var box = $("rt-cc");
+    box.textContent = "";
+    ["cc1", "cc11"].forEach(function (src) {
+      var m = rt().cc_map[src], row = el("div", "ccrow");
+      row.appendChild(el("b", null, CC_SRC[src][0]));
+      row.appendChild(el("small", null, CC_SRC[src][1]));
+      var f = el("label", "field"), sp = el("span", null, "Send it to");
+      var sel = el("select");
+      inst.cc_targets.forEach(function (t) { option(sel, t, CC_LABELS[t] || t); });
+      sel.value = m.target;
+      sel.addEventListener("change", function () { m.target = sel.value; fillCc(); touched(); });
+      f.appendChild(sp); f.appendChild(sel);
+      row.appendChild(f);
+      if (m.target !== "off") {
+        [["min", "Lowest value"], ["max", "Highest value"]].forEach(function (k) {
+          var wrap = el("div", "rng"), lab = el("label", null);
+          var out = el("output", null, String(m[k[0]]));
+          lab.appendChild(document.createTextNode(k[1] + " "));
+          lab.appendChild(out);
+          var inp = el("input");
+          inp.type = "range"; inp.min = 0; inp.max = 127; inp.step = 1; inp.value = m[k[0]];
+          inp.setAttribute("aria-label", CC_SRC[src][0] + " " + k[1].toLowerCase());
+          inp.addEventListener("input", function () { m[k[0]] = parseInt(inp.value, 10); out.textContent = inp.value; touched(); });
+          wrap.appendChild(lab); wrap.appendChild(inp);
+          row.appendChild(wrap);
+        });
+        var chk = el("label", "check"), box2 = el("input");
+        box2.type = "checkbox"; box2.checked = m.invert;
+        box2.addEventListener("change", function () { m.invert = box2.checked; touched(); });
+        var cs = el("span", null, "Invert");
+        cs.appendChild(el("small", null, "Quiet plant = high value"));
+        chk.appendChild(box2); chk.appendChild(cs);
+        row.appendChild(chk);
+        if (m.target === "pitch_bend") {
+          var bf = el("label", "field"), bs = el("select");
+          bf.appendChild(el("span", null, "Bend range (up and down)"));
+          for (var n = 1; n <= 12; n++) option(bs, n, "± " + n + " semitone" + (n > 1 ? "s" : ""));
+          bs.value = m.bend;
+          bs.addEventListener("change", function () { m.bend = parseInt(bs.value, 10); touched(); });
+          bf.appendChild(bs);
+          row.appendChild(bf);
+        }
+      }
+      box.appendChild(row);
+    });
+  }
+
+  // ---- drums
+  function fillDrums() {
+    var d = rt().drums, sc = rt().scale;
+    $("rt-drums").checked = d.enabled;
+    $("rt-drums-box").hidden = !d.enabled;
+    var kit = $("rt-kit");
+    if (!kit.options.length) inst.drum_kits.forEach(function (k) { option(kit, k.program, k.name); });
+    kit.value = d.kit_program;
+    var box = $("rt-dnotes");
+    box.textContent = "";
+    d.notes.forEach(function (n, k) {
+      var row = el("div", "drow");
+      row.appendChild(el("span", null, k === 0 ? "Root" : "Note " + (k + 1)));
+      var sel = el("select");
+      sel.setAttribute("aria-label", "Drum for scale degree " + (k + 1));
+      var known = false;
+      inst.drum_notes.forEach(function (x) { option(sel, x.note, x.name); if (x.note === n) known = true; });
+      if (!known) option(sel, n, "Note " + n);
+      sel.value = n;
+      sel.addEventListener("change", function () { d.notes[k] = parseInt(sel.value, 10); touched(); });
+      var rm = el("button", "ghost", "✕");
+      rm.type = "button";
+      rm.disabled = d.notes.length <= 1;
+      rm.setAttribute("aria-label", "Remove drum " + (k + 1));
+      rm.addEventListener("click", function () { d.notes.splice(k, 1); fillDrums(); touched(); });
+      row.appendChild(sel); row.appendChild(rm);
+      box.appendChild(row);
+    });
+    $("rt-dadd").disabled = d.notes.length >= 12;
+    $("rt-dhelp").textContent = sc
+      ? "The root of the scale plays the first drum, the next scale note the second, and so on (wrapping round)."
+      : "With no scale, each note letter picks a drum: C the first, C♯ the second, D the third… wrapping round. Choose a scale for a steadier mapping.";
+  }
+  $("rt-drums").addEventListener("change", function () { rt().drums.enabled = this.checked; fillRouting(); touched(); });
+  $("rt-kit").addEventListener("change", function () { rt().drums.kit_program = parseInt(this.value, 10); touched(); });
+  $("rt-dadd").addEventListener("click", function () {
+    var d = rt().drums;
+    if (d.notes.length < 12) { d.notes.push(d.notes[d.notes.length - 1] || 38); fillDrums(); touched(); }
+  });
+
+  // ---- MIDI activity strip (Controls tab, classic engine)
+  function paintMidi(j) {
+    var st = j.status, box = $("midi");
+    var show = j.engine === "classic" && st && st.midi;
+    box.hidden = !show;
+    if (!show) return;
+    var cc = $("midi-cc"), notes = $("midi-notes");
+    cc.textContent = "";
+    [["1", "CC1"], ["11", "CC11"]].forEach(function (k) {
+      var v = st.midi.cc[k[0]], line = el("div", "ccline");
+      line.appendChild(el("b", null, k[1]));
+      var meter = el("span", "meter"), bar = el("i");
+      bar.style.width = v ? Math.round(100 * v.value / 127) + "%" : "0";
+      bar.style.transition = "none";
+      meter.appendChild(bar);
+      line.appendChild(meter);
+      line.appendChild(el("span", null, !v ? "–" : v.value + (v.target === "off" ? " (ignored)" : " → " + v.target + " " + v.out)));
+      cc.appendChild(line);
+    });
+    notes.textContent = "";
+    var list = st.midi.notes.slice().reverse();
+    $("midi-empty").hidden = list.length > 0;
+    var now = Date.now() / 1000;
+    list.forEach(function (n) {
+      var c = el("span", "chip" + (now - n.at < 2 ? " new" : ""));
+      c.appendChild(document.createTextNode(noteLabel(n.note)));
+      if (n.och === 10) {                                       // drums: show the drum, not a pitch
+        var dn = inst && inst.drum_notes.filter(function (x) { return x.note === n.out; })[0];
+        c.appendChild(el("i", null, " → " + (dn ? dn.name : "drum " + n.out)));
+      } else if (n.out !== n.note) {
+        c.appendChild(el("i", null, " → " + noteLabel(n.out)));
+      }
+      c.appendChild(el("em", null, " v" + n.vel));
+      notes.appendChild(c);
+    });
   }
 
   // ---- editor controls
@@ -607,6 +904,7 @@
     else fallback();       // plain http://<pi>:9999 isn't a secure context
   });
 
+  loadInstruments();
   api("GET", "/api/settings").then(adopt).catch(function (e) { toast("Couldn't load settings: " + e.message, true); });
   poll();
   setInterval(poll, 1000);

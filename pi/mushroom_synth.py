@@ -3,7 +3,8 @@
 Plant / mushroom synth for Raspberry Pi 3: plays the Circuit Playground's MIDI
 through FluidSynth and out of the Pi's headphone jack (or HDMI).
 
-Presets -- switched with the Circuit Playground's buttons (A = next, B = previous):
+Presets -- switched with the Circuit Playground's buttons (A = next, B = previous). These are the
+defaults; presets.json (edited from the web page, re-read about once a second) says what each one plays:
   1 Original    --melody / --drone General MIDI instruments (vibraphone + warm pad)
   2 Diatonic    crystal bowls, C D E F G A B C
   3 Pentatonic  Tibetan metal bowls, C D E G A
@@ -38,6 +39,8 @@ import time
 import mido
 import fluidsynth
 
+import presets as pst
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 MELODY, DRONE = 0, 1
 PRESET_CH = 15          # the Circuit Playground sends its preset as a Program Change on channel 16
@@ -46,15 +49,10 @@ PRESET_CH = 15          # the Circuit Playground sends its preset as a Program C
 CRYSTAL, TIBETAN, CRYSTAL_DRONE, TIBETAN_DRONE, BINAURAL_DRONE = range(5)
 GM_STAND_IN = {CRYSTAL: 98, TIBETAN: 14, CRYSTAL_DRONE: 92, TIBETAN_DRONE: 93, BINAURAL_DRONE: 94}
 
-PRESETS = [
-    # name, melody program, drone program (None = the --melody / --drone GM instruments)
-    ("Original", None, None),
-    ("Diatonic - crystal bowls", CRYSTAL, CRYSTAL_DRONE),
-    ("Pentatonic - Tibetan bowls", TIBETAN, TIBETAN_DRONE),
-    ("Endocrine - crystal bowls", CRYSTAL, CRYSTAL_DRONE),
-    ("Chromatic - Tibetan bowls", TIBETAN, TIBETAN_DRONE),
-    ("Triad - crystal bowls, binaural drone", CRYSTAL, BINAURAL_DRONE),
-]
+GM_STAND_IN_OTHER = 98      # for any other bowls.sf2 program number, if the SoundFont is missing
+
+PREVIEW_PHRASE = [(0.0, 60), (0.45, 64), (0.9, 67), (1.35, 72)]      # a short rising phrase on the melody
+PREVIEW_DRONE = 48                                                   # and a drone note under it
 
 NOTE_NAMES = "C C# D D# E F F# G G# A A# B".split()
 
@@ -74,43 +72,107 @@ def find_port(hint):
 class Player:
     """Turns incoming MIDI into FluidSynth calls, switching sounds per preset."""
 
-    def __init__(self, fs, gm, bowls, melody_prog, drone_prog, verbose=False):
+    def __init__(self, fs, gm, bowls, presets, verbose=False):
         self.fs, self.gm, self.bowls = fs, gm, bowls
-        self.melody_prog, self.drone_prog = melody_prog, drone_prog
+        self.presets = presets
         self.verbose = verbose
         self.preset = None
+        self.sig = None
         self.bowl_sounds = False
+        self.drone_on = True
+        self.board_preset = 0                 # what the board last asked for
+        self.preview_until = None
+        self.timeline = []                    # (when, action) for the preview phrase
 
-    def set_preset(self, n):
-        if n == self.preset or not 0 <= n < len(PRESETS):
+    def _select(self, ch, spec):
+        fs = self.fs
+        if spec["font"] == "bowls" and self.bowls is None:
+            fs.program_select(ch, self.gm, 0, GM_STAND_IN.get(spec["program"], GM_STAND_IN_OTHER))
+        else:
+            fs.program_select(ch, self.gm if spec["font"] == "gm" else self.bowls, spec["bank"], spec["program"])
+
+    def _signature(self, n):
+        c = self.presets[n]["classic"]
+        return (c["melody"], c["drone"])
+
+    def set_preset(self, n, force=False):
+        if (n == self.preset and not force) or not 0 <= n < len(self.presets):
             return
-        name, mel, dr = PRESETS[n]
+        p = self.presets[n]
+        mel, dr = p["classic"]["melody"], p["classic"]["drone"]
         fs = self.fs
         for ch in (MELODY, DRONE):
             fs.cc(ch, 123, 0)                 # let current notes ring out
-        if mel is None:
-            fs.program_select(MELODY, self.gm, 0, self.melody_prog)
-            fs.program_select(DRONE, self.gm, 0, self.drone_prog)
-        else:
-            for ch, prog in ((MELODY, mel), (DRONE, dr)):
-                if self.bowls is not None:
-                    fs.program_select(ch, self.bowls, 0, prog)
-                else:
-                    fs.program_select(ch, self.gm, 0, GM_STAND_IN[prog])
+        self._select(MELODY, mel)
+        if dr is not None:
+            self._select(DRONE, dr)
+        self.drone_on = dr is not None
+        self.bowl_sounds = mel["font"] == "bowls"
+        if self.bowl_sounds:
             fs.cc(MELODY, 1, 0)               # no vibrato on bowls
-        self.bowl_sounds = mel is not None
         self.preset = n
-        print("Preset %d: %s" % (n + 1, name), flush=True)
+        self.sig = self._signature(n)
+        print("Preset %d: %s" % (n + 1, p["name"]), flush=True)
+
+    # ---- live changes
+    def apply_presets(self, new):
+        """New presets.json: if the current preset's instruments changed, re-select them (no restart)."""
+        self.presets = new
+        if self.preset is not None and self._signature(self.preset) != self.sig:
+            self.set_preset(self.preset, force=True)
+
+    def board_select(self, n):
+        """A preset number from the board. It re-sends its preset every 5 s: that repeat is ignored
+        while a preview plays; a different number is a real button press and ends the preview."""
+        if self.preview_until is not None and n == self.board_preset:
+            return
+        self.preview_until = None
+        self.timeline = []
+        self.board_preset = n
+        self.set_preset(n)
+
+    def start_preview(self, n, now):
+        n = max(0, min(len(self.presets) - 1, n))
+        self.preview_until = now + pst.PREVIEW_SECONDS
+        self.all_off()
+        self.set_preset(n, force=True)
+        t = time.monotonic()
+        self.timeline = [(t + 0.3 + dt, ("on", MELODY, note, 100)) for dt, note in PREVIEW_PHRASE]
+        self.timeline += [(t + 0.3 + dt + 1.2, ("off", MELODY, note, 0)) for dt, note in PREVIEW_PHRASE]
+        if self.drone_on:
+            self.timeline += [(t + 0.3, ("on", DRONE, PREVIEW_DRONE, 90)), (t + 4.5, ("off", DRONE, PREVIEW_DRONE, 0))]
+        return "preset %d: %s" % (n + 1, self.presets[n]["name"])
+
+    def tick(self, now):
+        mono = time.monotonic()
+        due = [a for when, a in self.timeline if when <= mono]
+        if due:
+            self.timeline = [(w, a) for w, a in self.timeline if w > mono]
+            for kind, ch, note, vel in due:
+                if kind == "on":
+                    self.note_on(ch, note, vel)
+                else:
+                    self.fs.noteoff(ch, note)
+        if self.preview_until is not None and now >= self.preview_until:
+            self.preview_until = None
+            self.timeline = []
+            self.all_off()
+            self.set_preset(self.board_preset)
+
+    def note_on(self, ch, note, vel):
+        if self.bowl_sounds and ch == MELODY:
+            vel = 60 + vel * 67 // 127        # soft notes stay audible; bowls don't whisper
+        self.fs.noteon(ch, note, vel)
+        return vel
 
     def handle(self, msg):
         fs = self.fs
         if msg.type == "program_change" and msg.channel == PRESET_CH:
-            self.set_preset(msg.program)
+            self.board_select(msg.program)
+        elif msg.type in ("note_on", "note_off", "control_change") and msg.channel == DRONE and not self.drone_on:
+            return                             # this preset has no drone
         elif msg.type == "note_on" and msg.velocity > 0:
-            vel = msg.velocity
-            if self.bowl_sounds and msg.channel == MELODY:
-                vel = 60 + vel * 67 // 127    # soft notes stay audible; bowls don't whisper
-            fs.noteon(msg.channel, msg.note, vel)
+            vel = self.note_on(msg.channel, msg.note, msg.velocity)
             if self.verbose:
                 print("ch%d  %-4s vel %d" % (msg.channel + 1, note_name(msg.note), vel))
         elif msg.type in ("note_on", "note_off"):
@@ -153,8 +215,14 @@ def main():
                     help="part of the MIDI input name to look for (default: circuit)")
     ap.add_argument("--driver", default="alsa", help="alsa, pulseaudio, pipewire, ...")
     ap.add_argument("--device", default=None, help="audio device, e.g. plughw:CARD=Headphones")
-    ap.add_argument("--melody", type=int, default=11, help="GM program for the Original preset's melody")
-    ap.add_argument("--drone", type=int, default=89, help="GM program for the Original preset's drone")
+    ap.add_argument("--presets", default=os.path.join(HERE, "presets.json"),
+                    help="what each of the board's 6 presets sounds like (edited from the web page)")
+    ap.add_argument("--control-port", type=int, default=pst.CONTROL_PORT,
+                    help="UDP port on 127.0.0.1 for the web page's Preview (0 = off)")
+    ap.add_argument("--melody", type=int, default=11,
+                    help="GM program for the Original preset's melody (only if presets.json is missing)")
+    ap.add_argument("--drone", type=int, default=89,
+                    help="GM program for the Original preset's drone (only if presets.json is missing)")
     ap.add_argument("--gain", type=float, default=0.5)
     ap.add_argument("--list", action="store_true", help="list MIDI inputs and exit")
     ap.add_argument("-v", "--verbose", action="store_true", help="print notes as they play")
@@ -179,8 +247,41 @@ def main():
     except Exception:
         pass                                   # older pyfluidsynth: default reverb is fine
 
-    player = Player(fs, gm, bowls, args.melody, args.drone, args.verbose)
-    player.set_preset(max(1, min(len(PRESETS), args.preset)) - 1)
+    presets, problem = pst.load(args.presets)
+    if problem:
+        print("presets: %s -- using the built-in presets" % problem, flush=True)
+        presets = pst.defaults(args.melody, args.drone)
+    player = Player(fs, gm, bowls, presets, args.verbose)
+    first = max(1, min(len(presets), args.preset)) - 1
+    player.board_preset = first
+    player.set_preset(first)
+
+    watch = pst.Watcher([args.presets])
+    control = None
+    if args.control_port:
+        try:
+            control = pst.ControlPort(args.control_port)
+        except OSError as e:
+            print("Preview port %d unavailable (%s) -- the web page can't preview" % (args.control_port, e), flush=True)
+
+    def reload_files(force=False):
+        if watch.poll(force):
+            new, why = pst.load(args.presets)
+            if why:
+                print("presets: %s -- keeping the presets already playing" % why, flush=True)
+            elif new != player.presets:
+                player.apply_presets(new)
+                print("Presets reloaded", flush=True)
+
+    def housekeeping():
+        """Hot reload of presets.json (about once a second) and the web page's Preview requests."""
+        reload_files()
+        now = time.monotonic()
+        if control is not None:
+            for msg, addr in control.poll():
+                control.reply(addr, pst.handle_command(msg, lambda i: player.start_preview(i, now),
+                                                       lambda: reload_files(True)))
+        player.tick(now)
 
     waiting_said = False
     try:
@@ -191,7 +292,9 @@ def main():
                     print("Waiting for a MIDI input matching %r... (inputs: %s)"
                           % (args.port, mido.get_input_names() or "none"))
                     waiting_said = True
-                time.sleep(2)
+                for _ in range(40):                # 2 s, but still serving reload / preview
+                    housekeeping()
+                    time.sleep(0.05)
                 continue
             waiting_said = False
             print("Listening to", name)
@@ -200,6 +303,7 @@ def main():
                 while True:
                     for msg in inport.iter_pending():
                         player.handle(msg)
+                    housekeeping()
                     if time.monotonic() - last_check > 2:
                         last_check = time.monotonic()
                         if name not in mido.get_input_names():
@@ -211,6 +315,8 @@ def main():
         pass
     finally:
         player.all_off()
+        if control:
+            control.close()
         fs.delete()
 
 

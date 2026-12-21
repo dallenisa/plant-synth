@@ -8,7 +8,7 @@
 <title>Plant Singing Bowl</title>
 <link rel="stylesheet" href="app.css">
 </head>
-<body>
+<body class="view-controls">
 <main>
   <header>
     <h1>Plant Singing Bowl</h1>
@@ -16,6 +16,7 @@
 
   <nav class="tabs" role="tablist" aria-label="View">
     <button type="button" role="tab" id="tab-controls" data-view="controls" aria-selected="true">Controls</button>
+    <button type="button" role="tab" id="tab-presets" data-view="presets" aria-selected="false">Presets</button>
     <button type="button" role="tab" id="tab-logs" data-view="logs" aria-selected="false">Logs</button>
   </nav>
 
@@ -36,13 +37,63 @@
     <div class="engine" role="group" aria-label="Engine">
       <button type="button" data-engine="bowl">Bowl engine</button>
       <button type="button" data-engine="classic">Classic engine</button>
+      <button type="button" id="restart" class="ghost full">Restart engine</button>
     </div>
+    <p class="muted small" id="boot-note"></p>
   </section>
 
   <div id="view-controls">
     <div id="groups" class="groups"></div>
     <p class="muted note">Anyone on this Wi-Fi can use this page. “Save &amp; apply” restarts the bowl engine, so the sound pauses for a few seconds.</p>
   </div>
+
+  <section id="view-presets" hidden>
+    <div id="p-list">
+      <p class="card warnbox" id="p-problem" hidden></p>
+      <p class="muted note top">What each of the Circuit Playground’s six presets sounds like. Tap one to edit; changes are heard within a second or two, no restart.</p>
+      <div id="p-cards" class="pcards"></div>
+      <div class="p-actions">
+        <button type="button" id="p-undo" class="ghost" disabled>Undo last save</button>
+        <button type="button" id="p-reset-all" class="ghost">Reset all</button>
+      </div>
+    </div>
+
+    <div id="p-editor" class="card editor" hidden>
+      <div class="ed-head">
+        <button type="button" id="ed-back" class="ghost">&#8249; Presets</button>
+        <span class="swatch" id="ed-swatch"></span><strong id="ed-title"></strong>
+      </div>
+      <div class="field two">
+        <label class="grow"><span>Name</span><input type="text" id="ed-name" maxlength="60" autocomplete="off"></label>
+        <label><span>Colour</span><input type="color" id="ed-colour"></label>
+      </div>
+
+      <h2>Bowl engine</h2>
+      <div class="field"><span id="l-material">Material</span>
+        <div class="seg" id="ed-material" role="group" aria-labelledby="l-material">
+          <button type="button" data-v="metal">Metal</button><button type="button" data-v="crystal">Crystal</button>
+        </div>
+      </div>
+      <label class="field"><span>Main pitch</span><select id="ed-pitch"></select></label>
+      <div class="field"><span id="l-comp">Companion bowls</span>
+        <div id="ed-comps" aria-labelledby="l-comp"></div>
+        <button type="button" id="ed-addcomp" class="ghost">+ Add a bowl</button>
+        <small>Heard when struck; the first one also hums along when the plant is touched.</small>
+      </div>
+      <label class="check"><input type="checkbox" id="ed-binaural"><span>Binaural hum <small>5 Hz apart in each ear: use headphones</small></span></label>
+
+      <h2>Classic engine</h2>
+      <div class="field"><span>Melody</span>
+        <button type="button" class="picker" id="pick-melody" aria-expanded="false"></button>
+        <div class="panel" id="panel-melody" hidden></div>
+      </div>
+      <div class="field"><span>Drone</span>
+        <button type="button" class="picker" id="pick-drone" aria-expanded="false"></button>
+        <div class="panel" id="panel-drone" hidden></div>
+      </div>
+      <p class="muted small" id="ed-note"></p>
+    </div>
+  </section>
 
   <section id="view-logs" class="card logs" hidden>
     <div class="log-tools">
@@ -65,6 +116,12 @@
   <button type="button" id="undo" class="ghost" disabled>Undo</button>
   <button type="button" id="reset" class="ghost">Reset</button>
   <button type="button" id="save" class="primary">Save &amp; apply</button>
+</div>
+<div class="bar" id="ed-bar">
+  <button type="button" id="ed-undo" class="ghost" disabled>Undo</button>
+  <button type="button" id="ed-reset" class="ghost" title="Put this preset back to its default">Reset</button>
+  <button type="button" id="ed-preview" class="ghost">Preview</button>
+  <button type="button" id="ed-save" class="primary">Save</button>
 </div>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="app.js"></script>

@@ -27,6 +27,7 @@ LIVE MODE (normal operation)
   0.3 and a waxy orchid reading 0.95 both work without retuning.
 
 BUTTONS (Circuit Playground: A = next, B = previous; the pixel count shows the number)
+  These are the defaults; presets.json (edited from the web page) says what each button really plays.
   1 Original    Tibetan metal bowl on the "root" setting, with a fifth and an octave
   2 Diatonic    crystal bowls on C (C, G, C)
   3 Pentatonic  Tibetan bowls on C (C, G, A)
@@ -38,12 +39,16 @@ BUTTONS (Circuit Playground: A = next, B = previous; the pixel count shows the n
   seconds with one soft confirming strike.
 
 SETTINGS
-  bowl_settings.txt next to this script; command-line flags override it.
+  bowl_settings.txt and presets.json next to this script; command-line flags override the settings.
+  Both are re-read about once a second while running, so changes apply without a restart:
+  volume, reverb, brightness, hum, sensitivity, strike_density and pitch_drift at once; root,
+  resonance and bowl changes rebuild the bowls with the usual crossfade.
 
 TESTING (not the plant!)
   --simulate          use a clearly labelled synthetic electrode signal
   --input-csv FILE    replay a recorded signal (time_s,reading per line; see --log)
   --render FILE.wav   write audio offline instead of playing it (needs --simulate or --input-csv)
+  --no-audio          play to nowhere in real time (try hot reload on a PC)
 
 Needs only numpy, mido + python-rtmidi (already installed for mushroom_synth.py) and aplay.
 """
@@ -59,6 +64,8 @@ import wave
 from collections import deque
 
 import numpy as np
+
+import presets as pst
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_CH = 14                    # MIDI channel 15 carries the reading
@@ -125,6 +132,20 @@ class InputTracker:
     LOST_AFTER = 1.5        # s without data -> electrodes treated as disconnected
 
     def __init__(self, s):
+        self.configure(s)
+        self.last_data = -1e9
+        self.connected = False
+        self.excitation = 0.0
+        self.zt = self.act = 0.0
+        self.t_last_strike = self.t_last_wood = -1e9
+        self.counts = {"strike": 0, "wood": 0}
+        self.win_lo, self.win_hi = 9.0, -9.0
+        self.n_data = 0
+        self._reset(None, 0.0)
+
+    def configure(self, s):
+        """Apply the settings that only scale the behaviour. Safe to call while running: nothing
+        the tracker has learned about the plant is reset."""
         self.sens = max(0.05, s["sensitivity"])
         self.hum = min(1.0, max(0.0, s["hum"]))
         self.smooth = max(0.2, s["smoothing"])
@@ -141,15 +162,6 @@ class InputTracker:
         self.strong_gap = 1.5 + 3.0 * (1 - d)                 # between strikes answering clear touches
         self.wood_gap = max(45.0, 2.5 * self.min_gap)
         self.wood_on = s["wood"] > 0
-        self.last_data = -1e9
-        self.connected = False
-        self.excitation = 0.0
-        self.zt = self.act = 0.0
-        self.t_last_strike = self.t_last_wood = -1e9
-        self.counts = {"strike": 0, "wood": 0}
-        self.win_lo, self.win_hi = 9.0, -9.0
-        self.n_data = 0
-        self._reset(None, 0.0)
 
     def _reset(self, x, t):
         self.med = deque(maxlen=5)
@@ -308,17 +320,9 @@ MATERIALS = {
                 "twin": (0.3, 0.5, 0.5), "t60": 1.3, "gain": 1.0},
 }
 
-# Bowl variations chosen with the Circuit Playground's buttons (same order and lights as before).
-#   name, material, pitch class of the main bowl (None = the "root" setting), companion bowls
-#   (semitones above the main bowl), binaural hum
-PRESETS = [
-    ("Original - Tibetan bowl", "metal", None, (7, 12), False),
-    ("Diatonic - crystal bowls on C", "crystal", 0, (7, 12), False),
-    ("Pentatonic - Tibetan bowls on C", "metal", 0, (7, 9), False),
-    ("Endocrine - crystal bowls on C#", "crystal", 1, (7, 14), False),
-    ("Chromatic - Tibetan bowls on C, open fourths", "metal", 0, (5, 10), False),
-    ("Triad - crystal C-E-G, binaural hum", "crystal", 0, (4, 7), True),
-]
+# The bowl variations chosen with the Circuit Playground's buttons live in presets.json (see presets.py
+# for the built-in defaults): material, pitch class of the main bowl (null = the "root" setting),
+# up to three companion bowls (semitones above the main bowl) and the binaural hum.
 
 
 class BowlBank:
@@ -333,7 +337,8 @@ class BowlBank:
         self.sr = sr
         self.rng = np.random.default_rng(seed)
         self.gain = m["gain"]
-        bowls = ((0, 1.0, 0.0), (companions[0], 1.3, -0.35), (companions[1], 1.6, 0.35))
+        bowls = ((0, 1.0, 0.0),) + tuple(zip(companions, (1.3, 1.6, 1.9), (-0.35, 0.35, -0.15)))
+        self.n_bowls = len(bowls)
         rows = []        # f, bowl, mode, member, amp, pan, t60, split, fixed_split, rub_w, strike_w
         for b, (semi, beat_k, pan) in enumerate(bowls):
             ratio = 2.0 ** (semi / 12.0)
@@ -367,8 +372,8 @@ class BowlBank:
         self.y = np.zeros(J, complex)
         self.theta = self.rng.uniform(0, 2 * np.pi, J)
         self.rho = np.zeros(J, complex)
-        self.rho_b = np.zeros(4, complex)
-        self.bidx = np.where(self.is_wood, 3, self.bowl)
+        self.rho_b = np.zeros(self.n_bowls + 1, complex)
+        self.bidx = np.where(self.is_wood, self.n_bowls, self.bowl)
         self.u_prev = np.zeros(J, complex)
         self.pending = []          # [start_sample, env, amps(J complex)]
         self._tables()
@@ -377,7 +382,7 @@ class BowlBank:
         return 2.0 ** ((b - 0.5) * self.mode * 2.0)
 
     def strike(self, bowl, vel, brightness):
-        sel = (self.bowl == bowl)
+        sel = (self.bowl == bowl % self.n_bowls)
         hard = min(0.9, brightness * 0.8 + 0.2 * vel)
         amps = np.zeros(len(self.f0), complex)
         w = self.strike_w * 2.0 ** ((hard - 0.5) * self.mode * 1.2)
@@ -414,7 +419,7 @@ class BowlBank:
             return k * prev + math.sqrt(1 - k * k) * (self.rng.standard_normal(size) +
                                                       1j * self.rng.standard_normal(size)) / math.sqrt(2)
         self.rho = wander(self.rho, len(f))
-        self.rho_b = wander(self.rho_b, 4)
+        self.rho_b = wander(self.rho_b, len(self.rho_b))
         # only the main bowl is rubbed fully; the first companion hums along on its
         # fundamental; everything else sounds only when struck
         bowl_rub = np.where(self.bowl == 0, 1.0, np.where((self.bowl == 1) & (self.mode == 0), c["fifth"], 0.0))
@@ -540,8 +545,9 @@ class Engine:
 
     FADE_S = 4.0            # seconds the previous bowls take to fade out after a preset change
 
-    def __init__(self, s, sr=SR, preset=0):
+    def __init__(self, s, sr=SR, preset=0, presets=None):
         self.s, self.sr = s, sr
+        self.presets = presets if presets is not None else pst.defaults()
         self.root = max(43.0, min(62.0, s["root"]))
         self.tracker = InputTracker(s)
         self.reverb = Reverb(sr, BLOCK)
@@ -555,6 +561,9 @@ class Engine:
         self.bank, self.preset, self.fading = None, None, []
         self.fade_in = 1.0
         self.queue = []
+        self.bank_sig = None
+        self.board_preset = max(0, min(len(self.presets) - 1, int(preset)))   # what the board last asked for
+        self.preview_until = None
         self.set_preset(preset)
 
     def root_note(self, pitch_class):
@@ -565,15 +574,24 @@ class Engine:
                 key=lambda k: abs(k - self.root))
         return max(43, min(62, n))
 
-    def set_preset(self, i):
-        i = max(0, min(len(PRESETS) - 1, int(i)))
-        if i == self.preset:
+    def _resonance(self):
+        return max(4.0, min(60.0, self.s["resonance"]))
+
+    def _signature(self, i):
+        """Everything that needs a new bank of bowls (changing anything else never does)."""
+        b = self.presets[i]["bowl"]
+        return (b["material"], b["pitch_class"], tuple(b["companions"]), b["binaural"], self.root, self._resonance())
+
+    def set_preset(self, i, force=False):
+        i = max(0, min(len(self.presets) - 1, int(i)))
+        if i == self.preset and not force:
             return
-        name, material, pc, companions, binaural = PRESETS[i]
-        note = self.root_note(pc)
+        p = self.presets[i]
+        name, b = p["name"], p["bowl"]
+        note = self.root_note(b["pitch_class"])
         self.root_hz = 440.0 * 2 ** ((note - 69) / 12)
-        bank = BowlBank(self.sr, self.root_hz, max(4.0, min(60.0, self.s["resonance"])), max(0.0, self.s["wood"]),
-                        material, companions, binaural, seed=11 + i)
+        bank = BowlBank(self.sr, self.root_hz, self._resonance(), max(0.0, self.s["wood"]),
+                        b["material"], tuple(b["companions"]), b["binaural"], seed=11 + i)
         if self.bank is not None and self.t > 6.0:
             # crossfade: the old bowls stop being rubbed and fade away while the new ones start
             # already singing softly and fade in; a soft strike on the new main bowl confirms the
@@ -586,7 +604,52 @@ class Engine:
             bank.strike(0, 0.3, 0.4)
             self.fade_in = 0.0
         self.bank, self.preset = bank, i
+        self.bank_sig = self._signature(i)
         print("Preset %d: %s (main bowl %.1f Hz)" % (i + 1, name, self.root_hz), flush=True)
+
+    # ---- live changes (hot reload) -- no restart, the new bowls crossfade in like a button press
+    def apply_settings(self, new):
+        """New bowl_settings: scaling settings take effect at once; root / resonance rebuild the bowls."""
+        self.s = new
+        self.root = max(43.0, min(62.0, new["root"]))
+        self.mix = max(0.0, min(0.8, new["reverb"]))
+        self.gain = 10 ** (new["volume"] / 20)
+        self.tracker.configure(new)
+        if self.bank is not None:
+            self.bank.wood_level = max(0.0, new["wood"])
+        self._rebuild_if_needed()
+
+    def apply_presets(self, new):
+        self.presets = new
+        self.preset = min(self.preset, len(new) - 1)
+        self._rebuild_if_needed()
+
+    def _rebuild_if_needed(self):
+        if self._signature(self.preset) != self.bank_sig:
+            self.set_preset(self.preset, force=True)
+
+    # ---- the board's buttons and the web page's Preview
+    def board_select(self, p):
+        """A preset number from the board. It re-sends its current preset every 5 s: while a preview is
+        playing that repeat is ignored; a different number is a real button press and ends the preview."""
+        p = max(0, min(len(self.presets) - 1, int(p)))
+        if self.preview_until is not None and p == self.board_preset:
+            return
+        self.preview_until = None
+        self.board_preset = p
+        self.set_preset(p)
+
+    def start_preview(self, i, now):
+        i = max(0, min(len(self.presets) - 1, int(i)))
+        self.preview_until = now + pst.PREVIEW_SECONDS
+        self.set_preset(i)
+        self.queue.append((self.t + 0.9, ("strike", 0, 0.65, 0.0)))     # once the new bowls have faded in
+        return "preset %d: %s" % (i + 1, self.presets[i]["name"])
+
+    def tick(self, now):
+        if self.preview_until is not None and now >= self.preview_until:
+            self.preview_until = None
+            self.set_preset(self.board_preset)
 
     def step(self, t_now, events):
         for ev in events:
@@ -770,6 +833,22 @@ class AplaySink:
             self.p.kill()
 
 
+class NullSink:
+    """Discards the audio but keeps real-time pace, like a sound card would (for testing)."""
+
+    def __init__(self, sr):
+        self.sr, self.t0, self.n = sr, time.monotonic(), 0
+
+    def write(self, x):
+        self.n += x.shape[1]
+        ahead = self.n / self.sr - (time.monotonic() - self.t0) - 0.3
+        if ahead > 0:
+            time.sleep(ahead)
+
+    def close(self):
+        pass
+
+
 class WavSink:
     def __init__(self, path, sr):
         self.w = wave.open(path, "wb")
@@ -799,15 +878,28 @@ def main():
     ap.add_argument("--status", default=os.path.join(HERE, "status.json"),
                     help="write a status snapshot here once per second (read by control_server.py)")
     ap.add_argument("--log", help="append time_s,reading,excitation,brightness,cents,event lines to this CSV")
+    ap.add_argument("--presets", default=os.path.join(HERE, "presets.json"),
+                    help="what each of the board's 6 presets sounds like (edited from the web page)")
+    ap.add_argument("--control-port", type=int, default=pst.CONTROL_PORT,
+                    help="UDP port on 127.0.0.1 for the web page's Preview (0 = off)")
+    ap.add_argument("--no-audio", action="store_true",
+                    help="play to nowhere, paced in real time (for testing hot reload on a PC)")
     ap.add_argument("--preset", type=int, default=1,
                     help="bowl variation 1-6 to start with (live: the board's buttons then take over)")
     args = ap.parse_args()
 
-    s = load_settings(args.settings)
-    for k in DEFAULTS:
-        v = getattr(args, k)
-        if v is not None:
-            s[k] = v
+    def read_settings():
+        out = load_settings(args.settings)
+        for k in DEFAULTS:                        # command-line flags always win over the file
+            v = getattr(args, k)
+            if v is not None:
+                out[k] = v
+        return out
+
+    s = read_settings()
+    presets, problem = pst.load(args.presets)
+    if problem:
+        print("presets: %s -- using the built-in presets" % problem, flush=True)
 
     if args.input_csv:
         src, label = CsvSource(args.input_csv), "REPLAYED INPUT from %s" % args.input_csv
@@ -818,13 +910,48 @@ def main():
     else:
         src, label = MidiSource(args.port), "live electrode input"
 
-    eng = Engine(s, preset=args.preset - 1)
+    eng = Engine(s, preset=args.preset - 1, presets=presets)
     print("Singing bowl | %s" % label, flush=True)
     print("Settings: " + ", ".join("%s=%g" % kv for kv in s.items()), flush=True)
     if label != "live electrode input":
         print("*** %s ***" % label, flush=True)
 
-    sink = WavSink(args.render, SR) if args.render else AplaySink(args.device, SR)
+    sink = WavSink(args.render, SR) if args.render else NullSink(SR) if args.no_audio else AplaySink(args.device, SR)
+    watch = None if args.render else pst.Watcher([args.settings, args.presets])
+    control = None
+    if args.control_port and not args.render:
+        try:
+            control = pst.ControlPort(args.control_port)
+        except OSError as e:
+            print("Preview port %d unavailable (%s) -- the web page can't preview" % (args.control_port, e), flush=True)
+
+    def reload_files(now, force=False):
+        """Hot reload: look at bowl_settings.txt and presets.json (about once a second)."""
+        if watch is None:
+            return
+        changed = watch.poll(force)
+        if args.settings in changed:
+            nonlocal s
+            new = read_settings()
+            diff = [k for k in new if new[k] != s[k]]
+            if diff:
+                eng.apply_settings(new)
+                s = new
+                print("Settings changed: " + ", ".join("%s=%g" % (k, new[k]) for k in diff), flush=True)
+        if args.presets in changed:
+            new, why = pst.load(args.presets)
+            if why:
+                print("presets: %s -- keeping the presets already playing" % why, flush=True)
+            elif new != eng.presets:
+                eng.apply_presets(new)
+                print("Presets reloaded", flush=True)
+
+    def serve_control(now):
+        if control is None:
+            return
+        for msg, addr in control.poll():
+            control.reply(addr, pst.handle_command(msg, lambda i: eng.start_preview(i, now),
+                                                   lambda: reload_files(now, True)))
     log = open(args.log, "a") if args.log else None
     signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
 
@@ -839,9 +966,12 @@ def main():
                 break
             events = []
             readings = src.poll(now)
+            reload_files(now)
+            serve_control(now)
+            eng.tick(now)
             if isinstance(src, MidiSource):
                 for p in src.take_presets():
-                    eng.set_preset(p)
+                    eng.board_select(p)
             for t, x in readings:
                 ev = eng.tracker.push(t, x)
                 events += ev
@@ -869,13 +999,14 @@ def main():
                     "connected": bool(tr.connected),
                     "input": label,
                     "preset": eng.preset + 1,
-                    "preset_name": PRESETS[eng.preset][0],
+                    "preset_name": eng.presets[eng.preset]["name"],
                     "rub": round(float(c["excitation"]), 2) if c else 0.0,
                     "brightness": round(float(c["brightness"]), 2) if c else 0.0,
                     "cpu": round(100 * cpu1 / max(1e-9, nblocks1 * BLOCK / SR), 1),
                     "last_event": last_event,
                     "strikes": tr.counts["strike"],
                     "wood": tr.counts["wood"],
+                    "live_reload": True,            # settings and presets apply without a restart
                     "timestamp": round(time.time(), 1),
                 })
                 cpu1, nblocks1 = 0.0, 0
@@ -905,6 +1036,8 @@ def main():
         sys.exit(1)                     # non-zero, so the service tries again
     finally:
         sink.close()
+        if control:
+            control.close()
         if log:
             log.close()
     if args.render:

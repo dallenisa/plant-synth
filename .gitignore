@@ -9,3 +9,4 @@ __pycache__/
 status.json
 status.json.tmp
 *.prev.txt
+presets.prev.json

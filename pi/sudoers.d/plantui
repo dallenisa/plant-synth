@@ -1,10 +1,15 @@
-# Lets the web control page (service user "plantsynth") restart the two engines, and nothing else.
+# Lets the web control page (service user "plantsynth") start, stop and restart the two engines, and
+# choose which one starts at boot (enable/disable --now), and nothing else.
 # Install:  sudo install -m 0440 -o root -g root plantui /etc/sudoers.d/plantui
 #           sudo visudo -c        (must say "parsed OK")
 # Change "plantsynth" to your Pi username if it differs.
 plantsynth ALL=(root) NOPASSWD: /usr/bin/systemctl restart plantbowl, \
     /usr/bin/systemctl start plantbowl, \
     /usr/bin/systemctl stop plantbowl, \
+    /usr/bin/systemctl enable --now plantbowl, \
+    /usr/bin/systemctl disable --now plantbowl, \
     /usr/bin/systemctl restart plantsynth, \
     /usr/bin/systemctl start plantsynth, \
-    /usr/bin/systemctl stop plantsynth
+    /usr/bin/systemctl stop plantsynth, \
+    /usr/bin/systemctl enable --now plantsynth, \
+    /usr/bin/systemctl disable --now plantsynth

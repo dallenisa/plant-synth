@@ -5,6 +5,7 @@
   var saved = {};             // key -> value last saved on the Pi
   var engine = null;          // "bowl" | "classic" | null
   var busy = false;
+  var lastStatus = null;      // the engine's status.json from the last poll
 
   function api(method, url, body) {
     return fetch(url, {
@@ -101,11 +102,13 @@
     $("undo").disabled = !data.can_undo;
   }
 
-  // Apply = restart the bowl engine so it re-reads the file. Only meaningful if it is the one running.
+  // The bowl engine re-reads bowl_settings.txt about once a second, so nothing needs restarting.
+  // (An older engine that doesn't report live_reload still gets the restart.)
   function apply(what) {
     if (engine === "classic") return Promise.resolve(what + " (classic engine is running; it has no bowl settings)");
+    if (lastStatus && lastStatus.live_reload) return Promise.resolve(what + " and applied live");
     return api("POST", "/api/restart", { engine: "bowl" }).then(function () {
-      return what + " and applied";
+      return what + " and applied (engine restarted)";
     });
   }
 
@@ -149,9 +152,16 @@
       run(api("POST", "/api/engine", { engine: name }).then(function () {
         engine = name;
         markEngine();
-        return (name === "bowl" ? "Bowl" : "Classic") + " engine started";
+        return (name === "bowl" ? "Bowl" : "Classic") + " engine started, and it will start at boot";
       }), "Switch failed");
     });
+  });
+
+  $("restart").addEventListener("click", function () {
+    if (busy) return;
+    run(api("POST", "/api/restart", { engine: engine || "bowl" }).then(function () {
+      return "Engine restarting…";
+    }), "Restart failed");
   });
 
   function markEngine() {
@@ -169,6 +179,8 @@
   function paint(j) {
     var dot = $("dot"), st = j.status;
     engine = j.engine;
+    lastStatus = st;
+    $("boot-note").textContent = j.boot ? "Starts at boot: " + (j.boot === "bowl" ? "Bowl" : "Classic") + " engine." : "";
     markEngine();
     $("age").textContent = "";
     if (!j.engine) {
@@ -212,15 +224,324 @@
       });
   }
 
+
+  // ---------------------------------------------------------------- presets
+  var P = null;               // as served by /api/presets: {presets, defaults, can_undo, file, problem}
+  var inst = null;            // /api/instruments
+  var editing = null;         // index of the preset being edited, or null for the list
+  var draft = null;           // the edited copy
+  var NOTES = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
+  var INTERVALS = ["unison", "minor 2nd", "major 2nd", "minor 3rd", "major 3rd", "fourth", "tritone", "fifth",
+    "minor 6th", "major 6th", "minor 7th", "major 7th", "octave", "octave + minor 2nd", "ninth",
+    "octave + minor 3rd", "octave + major 3rd", "octave + fourth", "octave + tritone", "twelfth",
+    "octave + minor 6th", "octave + major 6th", "octave + minor 7th", "octave + major 7th", "two octaves"];
+  var BOWL_NAMES = ["Crystal bowl", "Tibetan bowl", "Crystal drone", "Tibetan drone", "Binaural drone"];
+
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function interval(n) { return INTERVALS[n] + " (+" + n + ")"; }
+
+  function instName(spec) {
+    if (!spec) return "No drone";
+    if (spec.font === "gm") {
+      if (spec.bank === 128) return spec.program === 0 ? "Standard drum kit" : "Drum kit, program " + spec.program;
+      return inst ? inst.gm[spec.program] : "GM program " + spec.program;
+    }
+    var hit = inst && inst.bowls.filter(function (b) { return b.bank === spec.bank && b.program === spec.program; })[0];
+    return hit ? hit.name : (BOWL_NAMES[spec.program] || "Bowls program " + spec.program);
+  }
+
+  function bowlSummary(p) {
+    var b = p.bowl;
+    var pitch = b.pitch_class === null ? "follows root" : NOTES[b.pitch_class];
+    var comp = b.companions.length ? " + " + b.companions.map(function (c) { return INTERVALS[c]; }).join(", ") : "";
+    return (b.material === "metal" ? "Metal" : "Crystal") + " · " + pitch + comp + (b.binaural ? " · binaural" : "");
+  }
+
+  function openPresets() {
+    if (!inst) {
+      api("GET", "/api/instruments").then(function (d) { inst = d; buildPanels(); if (P) renderList(); if (editing !== null) fillEditor(); })
+        .catch(function (e) { toast("Couldn't load instrument names: " + e.message, true); });
+    }
+    if (!P) {
+      api("GET", "/api/presets").then(adoptPresets).catch(function (e) { toast("Couldn't load presets: " + e.message, true); });
+    }
+  }
+
+  function adoptPresets(d) {
+    P = d;
+    var pb = $("p-problem");
+    pb.hidden = !d.problem;
+    pb.textContent = d.problem ? "presets.json can't be used (" + d.problem + "). The engines are using their built-in presets until you save here." : "";
+    $("p-undo").disabled = !d.can_undo;
+    $("ed-undo").disabled = !d.can_undo;
+    renderList();
+    if (editing !== null) { draft = clone(P.presets[editing]); fillEditor(); }
+  }
+
+  function renderList() {
+    var box = $("p-cards");
+    box.textContent = "";
+    P.presets.forEach(function (p, i) {
+      var b = el("button", "pcard");
+      b.type = "button";
+      var n = el("span", "num", String(i + 1));
+      n.style.background = p.colour;
+      b.appendChild(n);
+      b.appendChild(el("b", null, p.name));
+      b.appendChild(el("small", null, bowlSummary(p) + " · " + instName(p.classic.melody)));
+      b.addEventListener("click", function () { openEditor(i); });
+      box.appendChild(b);
+    });
+  }
+
+  // ---- the editor
+  function openEditor(i) {
+    editing = i;
+    draft = clone(P.presets[i]);
+    $("p-list").hidden = true;
+    $("p-editor").hidden = false;
+    document.body.classList.add("editing");
+    ["melody", "drone"].forEach(function (w) { $("panel-" + w).hidden = true; $("pick-" + w).setAttribute("aria-expanded", "false"); });
+    fillEditor();
+    window.scrollTo(0, 0);
+  }
+
+  function closeEditor() {
+    if (draft && !same(draft, P.presets[editing]) && !window.confirm("Discard your unsaved changes to this preset?")) return;
+    editing = null;
+    draft = null;
+    $("p-editor").hidden = true;
+    $("p-list").hidden = false;
+    document.body.classList.remove("editing");
+  }
+
+  function dirty() { return editing !== null && !same(draft, P.presets[editing]); }
+
+  function fillEditor() {
+    if (editing === null) return;
+    $("ed-title").textContent = "Preset " + (editing + 1);
+    $("ed-swatch").style.background = draft.colour;
+    $("ed-name").value = draft.name;
+    $("ed-colour").value = draft.colour;
+    Array.prototype.forEach.call($("ed-material").children, function (b) {
+      b.setAttribute("aria-pressed", b.dataset.v === draft.bowl.material ? "true" : "false");
+    });
+    $("ed-pitch").value = draft.bowl.pitch_class === null ? "" : String(draft.bowl.pitch_class);
+    $("ed-binaural").checked = draft.bowl.binaural;
+    fillComps();
+    ["melody", "drone"].forEach(function (w) { $("pick-" + w).textContent = instName(draft.classic[w]); });
+    $("ed-save").textContent = dirty() ? "Save •" : "Save";
+    $("ed-note").textContent = inst && inst.bowls_note && ["melody", "drone"].some(function (w) {
+      return draft.classic[w] && draft.classic[w].font === "bowls"; }) ? "Bowls: " + inst.bowls_note + "." : "";
+  }
+
+  function touched() {
+    $("ed-save").textContent = dirty() ? "Save •" : "Save";
+    $("ed-swatch").style.background = draft.colour;
+  }
+
+  function fillComps() {
+    var box = $("ed-comps");
+    box.textContent = "";
+    draft.bowl.companions.forEach(function (c, k) {
+      var row = el("div", "comp");
+      var sel = el("select");
+      sel.setAttribute("aria-label", "Companion bowl " + (k + 1) + " interval above the main bowl");
+      INTERVALS.forEach(function (_, n) { var o = el("option", null, interval(n)); o.value = n; sel.appendChild(o); });
+      sel.value = c;
+      sel.addEventListener("change", function () { draft.bowl.companions[k] = parseInt(sel.value, 10); touched(); });
+      var rm = el("button", "ghost", "✕");
+      rm.type = "button";
+      rm.setAttribute("aria-label", "Remove companion bowl " + (k + 1));
+      rm.addEventListener("click", function () { draft.bowl.companions.splice(k, 1); fillComps(); touched(); });
+      row.appendChild(sel);
+      row.appendChild(rm);
+      box.appendChild(row);
+    });
+    $("ed-addcomp").disabled = draft.bowl.companions.length >= 3;
+  }
+
+  // ---- instrument pickers: search + groups (GM families, Drums, Bowls)
+  function groups(w) {
+    var out = [];
+    if (w === "drone") out.push({ title: "", items: [{ name: "No drone", num: "", spec: null }] });
+    inst.families.forEach(function (f, i) {
+      var end = i + 1 < inst.families.length ? inst.families[i + 1].start : 128;
+      var items = [];
+      for (var n = f.start; n < end; n++) items.push({ name: inst.gm[n], num: n, spec: { font: "gm", bank: 0, program: n } });
+      out.push({ title: f.name, items: items });
+    });
+    out.push({ title: "Drums", items: [{ name: inst.drums.name, num: "", spec: { font: "gm", bank: inst.drums.bank, program: inst.drums.program } }] });
+    out.push({ title: "Bowls", items: inst.bowls.map(function (b) {
+      return { name: b.name, num: b.program, spec: { font: "bowls", bank: b.bank, program: b.program } };
+    }) });
+    return out.filter(function (g) { return g.items.length; });
+  }
+
+  function buildPanels() {
+    ["melody", "drone"].forEach(function (w) {
+      var panel = $("panel-" + w);
+      panel.textContent = "";
+      var search = el("input");
+      search.type = "search";
+      search.placeholder = "Search instruments";
+      search.setAttribute("aria-label", "Search " + w + " instruments");
+      var list = el("div", "list");
+      var none = el("p", "none", "No instrument matches.");
+      none.hidden = true;
+      var gs = [];                                   // {h: heading, members: [{b, text, spec}]}
+      groups(w).forEach(function (g) {
+        var rec = { h: el("h3", null, g.title || "Off"), members: [] };
+        list.appendChild(rec.h);
+        g.items.forEach(function (it) {
+          var b = el("button", "item");
+          b.type = "button";
+          b.appendChild(el("span", null, it.name));
+          b.appendChild(el("span", null, it.num === "" ? "" : String(it.num)));
+          b.addEventListener("click", function () {
+            draft.classic[w] = it.spec ? clone(it.spec) : null;
+            panel.hidden = true;
+            $("pick-" + w).setAttribute("aria-expanded", "false");
+            fillEditor();
+          });
+          list.appendChild(b);
+          rec.members.push({ b: b, text: (it.name + " " + g.title).toLowerCase(), spec: it.spec });
+        });
+        gs.push(rec);
+      });
+      panel._groups = gs;
+      panel._search = search;
+      panel._none = none;
+      search.addEventListener("input", function () { filterPanel(panel); });
+      panel.appendChild(search);
+      panel.appendChild(list);
+      panel.appendChild(none);
+    });
+  }
+
+  function filterPanel(panel) {
+    var q = panel._search.value.trim().toLowerCase(), any = false;
+    panel._groups.forEach(function (g) {
+      var shown = 0;
+      g.members.forEach(function (m) {
+        var ok = !q || m.text.indexOf(q) >= 0;
+        m.b.hidden = !ok;
+        if (ok) shown++;
+      });
+      g.h.hidden = !shown;
+      if (shown) any = true;
+    });
+    panel._none.hidden = any;
+  }
+
+  function togglePanel(w) {
+    var panel = $("panel-" + w);
+    var open = panel.hidden;
+    ["melody", "drone"].forEach(function (x) { $("panel-" + x).hidden = true; $("pick-" + x).setAttribute("aria-expanded", "false"); });
+    if (!open) return;
+    if (!inst || !panel._groups) { toast("Instrument names are still loading…", true); return; }
+    var cur = draft.classic[w], now = null;
+    panel._groups.forEach(function (g) {
+      g.members.forEach(function (m) {
+        var on = (!m.spec && !cur) || (m.spec && cur && m.spec.font === cur.font && m.spec.bank === cur.bank && m.spec.program === cur.program);
+        m.b.setAttribute("aria-current", on ? "true" : "false");
+        if (on) now = m.b;
+      });
+    });
+    panel._search.value = "";
+    filterPanel(panel);
+    panel.hidden = false;
+    $("pick-" + w).setAttribute("aria-expanded", "true");
+    if (now) panel.querySelector(".list").scrollTop = Math.max(0, now.offsetTop - 80);
+    if (window.matchMedia && window.matchMedia("(hover: hover)").matches) panel._search.focus();
+  }
+
+  // ---- editor controls
+  $("ed-name").addEventListener("input", function () { draft.name = this.value; touched(); });
+  $("ed-colour").addEventListener("input", function () { draft.colour = this.value; touched(); });
+  Array.prototype.forEach.call($("ed-material").children, function (b) {
+    b.addEventListener("click", function () {
+      draft.bowl.material = b.dataset.v;
+      Array.prototype.forEach.call($("ed-material").children, function (x) {
+        x.setAttribute("aria-pressed", x === b ? "true" : "false");
+      });
+      touched();
+    });
+  });
+  (function () {
+    var sel = $("ed-pitch"), o = el("option", null, "Follow the root setting");
+    o.value = "";
+    sel.appendChild(o);
+    NOTES.forEach(function (n, i) { var x = el("option", null, n + "  (the octave nearest the root)"); x.value = i; sel.appendChild(x); });
+    sel.addEventListener("change", function () { draft.bowl.pitch_class = sel.value === "" ? null : parseInt(sel.value, 10); touched(); });
+  })();
+  $("ed-addcomp").addEventListener("click", function () {
+    if (draft.bowl.companions.length < 3) { draft.bowl.companions.push(7); fillComps(); touched(); }
+  });
+  $("ed-binaural").addEventListener("change", function () { draft.bowl.binaural = this.checked; touched(); });
+  $("pick-melody").addEventListener("click", function () { togglePanel("melody"); });
+  $("pick-drone").addEventListener("click", function () { togglePanel("drone"); });
+  $("ed-back").addEventListener("click", closeEditor);
+
+  function savePresets() {
+    var list = clone(P.presets);
+    list[editing] = clone(draft);
+    return api("PUT", "/api/presets", { presets: list }).then(function (d) { adoptPresets(d); return d; });
+  }
+
+  $("ed-save").addEventListener("click", function () {
+    if (busy) return;
+    run(savePresets().then(function () { return "Saved: the engine picks it up within a second or two"; }), "Save failed");
+  });
+
+  $("ed-preview").addEventListener("click", function () {
+    if (busy) return;
+    var n = editing + 1;
+    var saved = dirty();       // the engine plays what is saved, so unsaved edits are saved first (Undo brings the old ones back)
+    run((saved ? savePresets() : Promise.resolve()).then(function () {
+      return api("POST", "/api/preview", { preset: n });
+    }).then(function () {
+      return (saved ? "Saved. " : "") + "Previewing preset " + n + " for 20 s, then the board's preset returns";
+    }), "Preview failed");
+  });
+
+  $("ed-reset").addEventListener("click", function () {
+    draft = clone(P.defaults[editing]);
+    fillEditor();
+    toast("Preset " + (editing + 1) + " is back to its default: press Save to keep it");
+  });
+
+  function undoPresets() {
+    if (busy) return;
+    run(api("POST", "/api/presets/undo").then(function (d) { adoptPresets(d); return "Restored the previous presets"; }), "Undo failed");
+  }
+  $("ed-undo").addEventListener("click", undoPresets);
+  $("p-undo").addEventListener("click", undoPresets);
+  $("p-reset-all").addEventListener("click", function () {
+    if (busy) return;
+    if (!window.confirm("Put all six presets back to their defaults?")) return;
+    run(api("POST", "/api/presets/reset").then(function (d) { adoptPresets(d); return "All presets reset (Undo brings yours back)"; }), "Reset failed");
+  });
+
   // ---------------------------------------------------------------- logs
   var logTimer = null, logPaused = false, logBusy = false, logText = "";
 
   function showView(v) {
     var logs = v === "logs";
-    $("view-controls").hidden = logs;
-    $("view-logs").hidden = !logs;
-    document.body.classList.toggle("view-logs", logs);
-    ["controls", "logs"].forEach(function (n) { $("tab-" + n).setAttribute("aria-selected", n === v ? "true" : "false"); });
+    ["controls", "presets", "logs"].forEach(function (n) {
+      $("view-" + n).hidden = n !== v;
+      document.body.classList.toggle("view-" + n, n === v);
+      $("tab-" + n).setAttribute("aria-selected", n === v ? "true" : "false");
+    });
+    document.body.classList.toggle("editing", v === "presets" && editing !== null);
+    if (v === "presets") openPresets();
     clearInterval(logTimer);
     logTimer = null;
     if (logs) {

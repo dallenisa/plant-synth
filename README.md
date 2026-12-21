@@ -30,12 +30,13 @@ leaf ──clips──► Circuit Playground Express ──USB-MIDI──► Ras
 | `circuitplayground/mushroom.py` | (source only) | Source of `mushroom.mpy`. **Don't copy it to the board** (see FAQ) |
 | `pi/bowl_resonator.py` | Pi home folder | Singing-bowl engine (modal synthesis, numpy, plays through `aplay`) |
 | `pi/bowl_settings.txt` | Pi home folder | Settings for the bowl engine |
+| `pi/presets.json`, `pi/presets.py` | Pi home folder | What each of the board's 6 presets sounds like, and the code both engines and the web page use to read it (see [Presets](#presets-what-each-button-sounds-like)) |
 | `pi/mushroom_synth.py` | Pi home folder | Classic engine: MIDI notes through FluidSynth |
 | `pi/make_bowls.py` | anywhere | Builds `bowls.sf2`, the singing-bowl sounds used by the classic engine |
 | `pi/control_server.py`, `pi/web/` | Pi home folder | Web control page for the bowl settings (see [Web control page](#web-control-page)) |
 | `pi/systemd/*.service` | `/etc/systemd/system/` | Start either engine, and the control page, automatically at boot |
 | `pi/journald/90-plantsynth-volatile.conf` | `/etc/systemd/journald.conf.d/` | Keeps logs in RAM (32 MB, erased on reboot) |
-| `pi/sudoers.d/plantui` | `/etc/sudoers.d/` | Lets the control page restart the two engines, and nothing else |
+| `pi/sudoers.d/plantui` | `/etc/sudoers.d/` | Lets the control page start, stop, restart, enable and disable the two engines, and nothing else |
 
 ---
 
@@ -86,13 +87,13 @@ Get the files from `pi/` into your home folder on the Pi, either by cloning on t
 
 ```bash
 git clone https://github.com/dallenisa/plant-synth.git ~/plant-synth
-cp ~/plant-synth/pi/*.py ~/plant-synth/pi/bowl_settings.txt ~/plant-synth/pi/systemd/*.service ~/
+cp ~/plant-synth/pi/*.py ~/plant-synth/pi/bowl_settings.txt ~/plant-synth/pi/presets.json ~/plant-synth/pi/systemd/*.service ~/
 ```
 
 or by copying from **PowerShell on a Windows PC**, run inside the repo's `pi` folder (not inside the SSH session):
 
 ```powershell
-scp bowl_resonator.py bowl_settings.txt mushroom_synth.py make_bowls.py systemd/plantbowl.service systemd/plantsynth.service <user>@<hostname>.local:~/
+scp bowl_resonator.py bowl_settings.txt presets.py presets.json mushroom_synth.py make_bowls.py systemd/plantbowl.service systemd/plantsynth.service <user>@<hostname>.local:~/
 ```
 
 Optional, for the classic engine's bowl presets: `~/mushroom/bin/python make_bowls.py bowls.sf2`
@@ -182,8 +183,11 @@ noise; `rub` = how hard the bowl is being "rubbed" (0-1); `cpu` = share of one P
 | `reverb` | 0.25 | 0 dry … 0.6 spacious |
 | `volume` | 0 | dB; a limiter prevents clipping |
 
-Apply changes with `sudo systemctl restart plantbowl`, or use the [web control page](#web-control-page). Any setting can also be given on the command
-line (`--hum 0.2`), which overrides the file.
+The engine re-reads this file about once a second while it runs, so edits apply without a restart: `volume`,
+`reverb`, `brightness`, `hum`, `sensitivity`, `strike_density`, `pitch_drift`, `wood` and `smoothing` at once;
+`root` and `resonance` rebuild the bowls with the usual crossfade. (An older engine needs
+`sudo systemctl restart plantbowl`.) Or use the [web control page](#web-control-page). Any setting can also be
+given on the command line (`--hum 0.2`), which overrides the file.
 
 **Darker:** `brightness 0.2`, `pitch_drift 3`. **Softer:** `volume -6`, `hum 0.05`.
 **Less percussive:** `strike_density 0.1`, `wood 0`. **More spacious:** `resonance 30`, `reverb 0.4`.
@@ -193,17 +197,20 @@ line (`--hum 0.2`), which overrides the file.
 ## Web control page
 
 Adjust the bowl from a phone or laptop on the same Wi-Fi instead of editing `bowl_settings.txt` over SSH.
-Open `http://<pi address>:9999`, move the sliders, press **Save & apply**, and the bowl restarts with the
-new values (the sound pauses for a few seconds).
+Open `http://<pi address>:9999`, move the sliders, press **Save & apply**, and the bowl changes within a
+second or two, without restarting. There's a **Restart engine** button for when something seems stuck.
 
 ![The control page on a phone](docs/web-control-phone.png)
 
 The page shows the live reading, preset, rub, brightness, CPU and last event at the top, and has buttons
-to switch between the bowl and classic engines. **Undo** brings back the file as it was before the last
+to switch between the bowl and classic engines (the one you pick is also the one that starts at boot).
+**Undo** brings back the file as it was before the last
 save (press it again to redo), **Reset** puts every setting back to its default. Your comments in
 `bowl_settings.txt` are kept.
 
 > **Anyone on your Wi-Fi can use this page; there is no password.** Don't forward port 9999 on your router.
+
+The **Presets** tab edits what the board's six buttons sound like: see [Presets](#presets-what-each-button-sounds-like).
 
 ### Install
 
@@ -212,20 +219,69 @@ username if it differs (edit `plantui.service` and `plantui` first):
 
 ```bash
 sudo apt install -y python3-flask
-cp pi/control_server.py ~/ && cp -r pi/web ~/
-# the engine must be the version that writes status.json:
-cp pi/bowl_resonator.py ~/ && sudo systemctl restart plantbowl
+cp pi/control_server.py pi/presets.py ~/ && cp -r pi/web ~/
+cp -n pi/presets.json ~/                          # -n: never overwrite presets you've already edited
+# the engines must be the versions that reload live and write status.json:
+cp pi/bowl_resonator.py pi/mushroom_synth.py ~/ && sudo systemctl restart plantbowl
 sudo cp pi/systemd/plantui.service /etc/systemd/system/
-sudo install -m 0440 -o root -g root pi/sudoers.d/plantui /etc/sudoers.d/plantui
+sudo install -m 0440 -o root -g root pi/sudoers.d/plantui /etc/sudoers.d/plantui   # re-run this when updating: it now also allows enable/disable --now
 sudo visudo -c                                   # must say "parsed OK"
 sudo systemctl daemon-reload
 sudo systemctl enable --now plantui
+sudo systemctl restart plantui                   # when updating an existing install
 ```
+
+If you only update `control_server.py` and not the sudoers file, switching engines fails with a "sudo: a password
+is required" error and changes nothing (the engine that was running keeps running).
 
 The server runs under the system Python (`python3-flask` is the only new dependency) and keeps
 `bowl_settings.txt` and `status.json` next to itself in your home folder. The sudoers file lets that user run
-only `systemctl restart|start|stop` on `plantbowl` and `plantsynth`, without a password.
+only `systemctl restart|start|stop` and `enable|disable --now` on `plantbowl` and `plantsynth`, without a password.
 To try the page on a PC without a Pi: `python control_server.py --dry-run --port 9999`.
+
+### Presets: what each button sounds like
+
+The board's six presets (buttons A and B) are defined in **`presets.json`**, next to the scripts. The **Presets**
+tab edits it: six cards (number, colour, name); tap one to change
+
+- **Bowl engine:** material (metal or crystal), the main pitch as a note name or *follow the root setting*,
+  up to three companion bowls as intervals above it (fifth, octave, ninth, ...), and the binaural hum;
+- **Classic engine:** the melody and the drone instrument, picked from a searchable list of the 128 General MIDI
+  sounds in their families, the GM drum kit, and the programs found in `bowls.sf2` (if it's next to the
+  scripts). The drone can be switched off.
+
+**Save** writes the file and the running engine notices within a second or two and re-creates the sound (the bowl
+engine crossfades as it does for a button press); no restart. **Preview** plays the preset for 20 seconds (one
+strike on the bowl engine, a short phrase on the classic one) and then returns to the board's own preset; the
+board re-sends its preset every 5 s, and that is ignored during a preview (pressing a button on the board ends the
+preview). Preview plays what is *saved*, so it saves your unsaved edits first. **Undo** brings back the file as
+it was before the last save (again = redo), **Reset** puts the open preset back to its default (then press Save),
+**Reset all** on the list restores all six. The board's firmware doesn't change: it still only sends
+"preset N".
+
+![The Presets tab editing preset 6 on a phone](docs/web-presets-editor-phone.png)
+
+The defaults are the sounds the engines had built in, so nothing changes until you edit. Preset 1's classic
+sound is the vibraphone and warm pad (`--melody` / `--drone` on `mushroom_synth.py` only apply if `presets.json`
+is missing). Everything else (`root`, `resonance`, volume...) stays in `bowl_settings.txt` / the Controls tab.
+
+`presets.json` can also be edited by hand (`"pitch_class"`: `null` or 0-11 with 0 = C; `"companions"`: up to three
+semitone numbers 0-24; instruments: `"font"` `"gm"` or `"bowls"`, `"bank"`, `"program"`; the drum kit is
+bank 128, program 0). The page and both engines check it the same way, and say what is wrong.
+
+**If `presets.json` is invalid** (a typo from hand-editing, or a damaged copy): at start-up the engines log
+`presets: presets.json is invalid: ... -- using the built-in presets` (see the Logs tab, or
+`journalctl -u plantbowl -b`) and play the defaults; the Presets tab shows the same reason in red. If it breaks
+while an engine is running, the engine keeps playing what it already had and logs `keeping the presets already
+playing`. Fix the file, or just press **Save** on the Presets tab, which writes a valid one; **Reset all** (or
+deleting the file) goes back to the defaults. The previous version is kept as `presets.prev.json`.
+If **Preview** says the engine didn't answer, the engine isn't running or is an older version (copy the new
+`bowl_resonator.py` / `mushroom_synth.py` and `presets.py` and restart it once). Preview talks to the engine over
+UDP port 9977 on `127.0.0.1` only (`--control-port` changes it).
+
+**Tests** (no Pi needed): `cd pi && python -m unittest discover -s tests -v` (needs `numpy` and `flask`).
+`python bowl_resonator.py --simulate --no-audio` runs the bowl engine in real time without a sound card, handy
+for watching a preset edit being picked up.
 
 ### Logs view
 

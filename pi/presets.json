@@ -1,0 +1,155 @@
+{
+  "version": 1,
+  "presets": [
+    {
+      "name": "Original - Tibetan bowl",
+      "colour": "#e8b04b",
+      "bowl": {
+        "material": "metal",
+        "pitch_class": null,
+        "companions": [
+          7,
+          12
+        ],
+        "binaural": false
+      },
+      "classic": {
+        "melody": {
+          "font": "gm",
+          "bank": 0,
+          "program": 11
+        },
+        "drone": {
+          "font": "gm",
+          "bank": 0,
+          "program": 89
+        }
+      }
+    },
+    {
+      "name": "Diatonic - crystal bowls on C",
+      "colour": "#6fb7e9",
+      "bowl": {
+        "material": "crystal",
+        "pitch_class": 0,
+        "companions": [
+          7,
+          12
+        ],
+        "binaural": false
+      },
+      "classic": {
+        "melody": {
+          "font": "bowls",
+          "bank": 0,
+          "program": 0
+        },
+        "drone": {
+          "font": "bowls",
+          "bank": 0,
+          "program": 2
+        }
+      }
+    },
+    {
+      "name": "Pentatonic - Tibetan bowls on C",
+      "colour": "#e07a5f",
+      "bowl": {
+        "material": "metal",
+        "pitch_class": 0,
+        "companions": [
+          7,
+          9
+        ],
+        "binaural": false
+      },
+      "classic": {
+        "melody": {
+          "font": "bowls",
+          "bank": 0,
+          "program": 1
+        },
+        "drone": {
+          "font": "bowls",
+          "bank": 0,
+          "program": 3
+        }
+      }
+    },
+    {
+      "name": "Endocrine - crystal bowls on C#",
+      "colour": "#b58bdc",
+      "bowl": {
+        "material": "crystal",
+        "pitch_class": 1,
+        "companions": [
+          7,
+          14
+        ],
+        "binaural": false
+      },
+      "classic": {
+        "melody": {
+          "font": "bowls",
+          "bank": 0,
+          "program": 0
+        },
+        "drone": {
+          "font": "bowls",
+          "bank": 0,
+          "program": 2
+        }
+      }
+    },
+    {
+      "name": "Chromatic - Tibetan bowls on C, open fourths",
+      "colour": "#6fcf97",
+      "bowl": {
+        "material": "metal",
+        "pitch_class": 0,
+        "companions": [
+          5,
+          10
+        ],
+        "binaural": false
+      },
+      "classic": {
+        "melody": {
+          "font": "bowls",
+          "bank": 0,
+          "program": 1
+        },
+        "drone": {
+          "font": "bowls",
+          "bank": 0,
+          "program": 3
+        }
+      }
+    },
+    {
+      "name": "Triad - crystal C-E-G, binaural hum",
+      "colour": "#f2c94c",
+      "bowl": {
+        "material": "crystal",
+        "pitch_class": 0,
+        "companions": [
+          4,
+          7
+        ],
+        "binaural": true
+      },
+      "classic": {
+        "melody": {
+          "font": "bowls",
+          "bank": 0,
+          "program": 0
+        },
+        "drone": {
+          "font": "bowls",
+          "bank": 0,
+          "program": 4
+        }
+      }
+    }
+  ]
+}

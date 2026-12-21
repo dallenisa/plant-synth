@@ -389,6 +389,7 @@ Leave the Pi itself on automatic (DHCP): the reservation is made in the router, 
   starts at boot (use the `enable`/`disable` commands above for that).
 - The classic engine has no bowl settings, so there Save only writes the file and doesn't restart anything.
 - Logs: `journalctl -u plantui -f`.
+  The page polls the server every second or two, so the server does not log each request (only warnings and errors, plus its own start-up lines); otherwise it would fill the journal.
 
 ---
 

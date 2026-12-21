@@ -201,10 +201,13 @@
       $("state").textContent = "Bowl running";
     }
     var live = j.engine === "bowl" && st;
+    var play = j.engine && st && st.preset ? st : null;          // either engine reports preset + preset_name
+    playing = play ? play.preset : null;
+    markPlaying();
     $("s-reading").textContent = live && st.reading != null ? st.reading.toFixed(3) : "–";
     $("s-range").textContent = live && st.range ? "range " + st.range[0].toFixed(3) + "–" + st.range[1].toFixed(3) : "";
-    $("s-preset").textContent = live ? st.preset : "–";
-    $("s-pname").textContent = live ? st.preset_name : "";
+    $("s-preset").textContent = play ? play.preset : "–";
+    $("s-pname").textContent = play ? play.preset_name : "";
     $("s-rub").textContent = live ? st.rub.toFixed(2) : "–";
     $("m-rub").style.width = live ? Math.round(100 * Math.min(1, st.rub)) + "%" : "0";
     $("s-bri").textContent = live ? st.brightness.toFixed(2) : "–";
@@ -292,6 +295,25 @@
     if (editing !== null) { draft = clone(P.presets[editing]); fillEditor(); }
   }
 
+  var playing = null;         // preset number (1-6) the running engine reports, or null
+
+  function badge() { return el("span", "playing", "Playing"); }
+
+  // Adds / removes the "Playing" badge from the status poll, without rebuilding the list.
+  function markPlaying() {
+    var cards = document.querySelectorAll("#p-cards .pcard");
+    Array.prototype.forEach.call(cards, function (c, i) {
+      var on = playing === i + 1, b = c.querySelector(".playing");
+      c.classList.toggle("on", on);
+      if (on && !b) c.querySelector("b").appendChild(badge());
+      if (!on && b) b.remove();
+    });
+    var head = document.querySelector("#p-editor .ed-head"), hb = head && head.querySelector(".playing");
+    var here = editing !== null && playing === editing + 1;
+    if (here && !hb) head.appendChild(badge());
+    if (!here && hb) hb.remove();
+  }
+
   function renderList() {
     var box = $("p-cards");
     box.textContent = "";
@@ -306,6 +328,7 @@
       b.addEventListener("click", function () { openEditor(i); });
       box.appendChild(b);
     });
+    markPlaying();
   }
 
   // ---- the editor
@@ -317,6 +340,7 @@
     document.body.classList.add("editing");
     ["melody", "drone"].forEach(function (w) { $("panel-" + w).hidden = true; $("pick-" + w).setAttribute("aria-expanded", "false"); });
     fillEditor();
+    markPlaying();
     window.scrollTo(0, 0);
   }
 

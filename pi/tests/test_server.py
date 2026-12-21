@@ -328,5 +328,48 @@ class EngineSwitchReal(unittest.TestCase):
         self.assertEqual(f.sudo, ["disable --now plantbowl"])
 
 
+class RequestLog(Base):
+    """The page polls every second or two; werkzeug must not log a line for each request."""
+
+    def fetch(self):
+        import logging
+        import urllib.request
+        from werkzeug.serving import make_server
+        records = []
+
+        class Grab(logging.Handler):
+            def emit(self, record):
+                records.append(record)
+
+        lg = logging.getLogger("werkzeug")
+        h = Grab()
+        lg.addHandler(h)
+        srv = make_server("127.0.0.1", 0, self.app)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            urllib.request.urlopen("http://127.0.0.1:%d/api/status" % srv.server_port, timeout=5).read()
+        finally:
+            srv.shutdown()
+            t.join(5)
+            lg.removeHandler(h)
+        return records
+
+    def test_a_request_logs_nothing_once_quieted(self):
+        import logging
+        lg = logging.getLogger("werkzeug")
+        old = lg.level
+        try:
+            lg.setLevel(logging.INFO)
+            self.assertTrue([r for r in self.fetch() if r.levelno == logging.INFO],
+                            "control: at INFO werkzeug does log the request line")
+            cs.quiet_request_log()
+            self.assertEqual(lg.level, logging.WARNING)
+            self.assertEqual([r.getMessage() for r in self.fetch()], [])
+            self.assertTrue(lg.isEnabledFor(logging.WARNING) and lg.isEnabledFor(logging.ERROR))
+        finally:
+            lg.setLevel(old)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -32,7 +32,10 @@ leaf ──clips──► Circuit Playground Express ──USB-MIDI──► Ras
 | `pi/bowl_settings.txt` | Pi home folder | Settings for the bowl engine |
 | `pi/mushroom_synth.py` | Pi home folder | Classic engine: MIDI notes through FluidSynth |
 | `pi/make_bowls.py` | anywhere | Builds `bowls.sf2`, the singing-bowl sounds used by the classic engine |
-| `pi/systemd/*.service` | `/etc/systemd/system/` | Start either engine automatically at boot |
+| `pi/control_server.py`, `pi/web/` | Pi home folder | Web control page for the bowl settings (see [Web control page](#web-control-page)) |
+| `pi/systemd/*.service` | `/etc/systemd/system/` | Start either engine, and the control page, automatically at boot |
+| `pi/journald/90-plantsynth-volatile.conf` | `/etc/systemd/journald.conf.d/` | Keeps logs in RAM (32 MB, erased on reboot) |
+| `pi/sudoers.d/plantui` | `/etc/sudoers.d/` | Lets the control page restart the two engines, and nothing else |
 
 ---
 
@@ -179,11 +182,92 @@ noise; `rub` = how hard the bowl is being "rubbed" (0-1); `cpu` = share of one P
 | `reverb` | 0.25 | 0 dry … 0.6 spacious |
 | `volume` | 0 | dB; a limiter prevents clipping |
 
-Apply changes with `sudo systemctl restart plantbowl`. Any setting can also be given on the command
+Apply changes with `sudo systemctl restart plantbowl`, or use the [web control page](#web-control-page). Any setting can also be given on the command
 line (`--hum 0.2`), which overrides the file.
 
 **Darker:** `brightness 0.2`, `pitch_drift 3`. **Softer:** `volume -6`, `hum 0.05`.
 **Less percussive:** `strike_density 0.1`, `wood 0`. **More spacious:** `resonance 30`, `reverb 0.4`.
+
+---
+
+## Web control page
+
+Adjust the bowl from a phone or laptop on the same Wi-Fi instead of editing `bowl_settings.txt` over SSH.
+Open `http://<pi address>:9999`, move the sliders, press **Save & apply**, and the bowl restarts with the
+new values (the sound pauses for a few seconds).
+
+![The control page on a phone](docs/web-control-phone.png)
+
+The page shows the live reading, preset, rub, brightness, CPU and last event at the top, and has buttons
+to switch between the bowl and classic engines. **Undo** brings back the file as it was before the last
+save (press it again to redo), **Reset** puts every setting back to its default. Your comments in
+`bowl_settings.txt` are kept.
+
+> **Anyone on your Wi-Fi can use this page; there is no password.** Don't forward port 9999 on your router.
+
+### Install
+
+On the Pi, from the folder where you cloned the repo (`~/plant-synth`), with `plantsynth` replaced by your
+username if it differs (edit `plantui.service` and `plantui` first):
+
+```bash
+sudo apt install -y python3-flask
+cp pi/control_server.py ~/ && cp -r pi/web ~/
+# the engine must be the version that writes status.json:
+cp pi/bowl_resonator.py ~/ && sudo systemctl restart plantbowl
+sudo cp pi/systemd/plantui.service /etc/systemd/system/
+sudo install -m 0440 -o root -g root pi/sudoers.d/plantui /etc/sudoers.d/plantui
+sudo visudo -c                                   # must say "parsed OK"
+sudo systemctl daemon-reload
+sudo systemctl enable --now plantui
+```
+
+The server runs under the system Python (`python3-flask` is the only new dependency) and keeps
+`bowl_settings.txt` and `status.json` next to itself in your home folder. The sudoers file lets that user run
+only `systemctl restart|start|stop` on `plantbowl` and `plantsynth`, without a password.
+To try the page on a PC without a Pi: `python control_server.py --dry-run --port 9999`.
+
+### Logs view
+
+The **Logs** tab shows this boot's journal for the bowl engine, the classic engine and the web page itself
+(only those three units), refreshing every 2 s; **Pause** freezes it, **Copy** copies it, and lines containing
+"error" or "failed" are red. To keep logs in RAM (nothing written to the SD card, erased on every reboot):
+
+```bash
+sudo install -D -m 0644 pi/journald/90-plantsynth-volatile.conf /etc/systemd/journald.conf.d/90-plantsynth-volatile.conf &&
+sudo systemctl restart systemd-journald
+```
+
+The service user must be allowed to read the journal. Check with `groups`; if `systemd-journal` (or `adm`)
+isn't listed, run `sudo usermod -aG systemd-journal psadmin` (use your username, the one in `plantui.service`),
+then `sudo systemctl restart plantui`.
+
+### Finding the address
+
+- `http://plantsynth.local:9999` (use your Pi's hostname) works on most phones and laptops; some Android
+  versions can't resolve `.local` names.
+- Otherwise run `hostname -I` on the Pi, or look it up in your router's list of connected devices, and use
+  `http://192.168.x.y:9999`.
+
+### Give the Pi a fixed address
+
+If the address changes after a reboot, tell your router to always hand the Pi the same one (a *DHCP
+reservation*, sometimes called "static lease" or "address reservation"):
+
+1. Find the Pi's MAC address: `ip link show wlan0` (the `link/ether` value), or read it in the router's device list.
+2. Log in to the router (usually `192.168.0.1` or `192.168.1.1`; the address is printed on the router).
+3. Open its LAN / DHCP settings and add a reservation: choose the Pi (or type its MAC address) and pick an
+   address outside the router's normal DHCP pool, e.g. `192.168.1.50`.
+4. Save, then reboot the Pi (`sudo reboot`). It will come back at that address; bookmark `http://192.168.1.50:9999`.
+
+Leave the Pi itself on automatic (DHCP): the reservation is made in the router, so nothing on the Pi changes.
+
+### Notes
+
+- Switching engines from the page starts one and stops the other for now; it doesn't change which one
+  starts at boot (use the `enable`/`disable` commands above for that).
+- The classic engine has no bowl settings, so there Save only writes the file and doesn't restart anything.
+- Logs: `journalctl -u plantui -f`.
 
 ---
 

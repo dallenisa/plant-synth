@@ -48,6 +48,7 @@ TESTING (not the plant!)
 Needs only numpy, mido + python-rtmidi (already installed for mushroom_synth.py) and aplay.
 """
 import argparse
+import json
 import math
 import os
 import signal
@@ -97,6 +98,17 @@ def load_settings(path):
                 else:
                     print("bowl_settings: unknown setting %r" % k)
     return s
+
+
+def write_status(path, data):
+    """Write status.json atomically (temp file, then rename) so readers never see half a file."""
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w") as f:
+            json.dump(data, f)
+        os.replace(tmp, path)
+    except OSError:
+        pass                            # status is a convenience; never let it disturb the sound
 
 
 def ema(dt, tau):
@@ -784,6 +796,8 @@ def main():
     ap.add_argument("--input-csv", help="replay a recorded signal (time_s,reading)")
     ap.add_argument("--render", help="write a WAV file instead of playing (needs --simulate or --input-csv)")
     ap.add_argument("--seconds", type=float, default=180.0, help="length of --render")
+    ap.add_argument("--status", default=os.path.join(HERE, "status.json"),
+                    help="write a status snapshot here once per second (read by control_server.py)")
     ap.add_argument("--log", help="append time_s,reading,excitation,brightness,cents,event lines to this CSV")
     ap.add_argument("--preset", type=int, default=1,
                     help="bowl variation 1-6 to start with (live: the board's buttons then take over)")
@@ -816,6 +830,8 @@ def main():
 
     t_start = time.monotonic()
     t_status, cpu, nblocks = 0.0, 0.0, 0
+    t_json, cpu1, nblocks1 = 0.0, 0.0, 0
+    last_event = None
     try:
         while True:
             now = eng.t if args.render else time.monotonic() - t_start
@@ -835,9 +851,34 @@ def main():
                         eng.last_ctrl["cents"] if eng.last_ctrl else 0, "|".join("%s%d@%.2f" % e[:3] for e in ev)))
             t0 = time.perf_counter()
             out = eng.step(now, events)
-            cpu += time.perf_counter() - t0
+            dt_cpu = time.perf_counter() - t0
+            cpu += dt_cpu
             nblocks += 1
+            cpu1 += dt_cpu
+            nblocks1 += 1
+            for e in events:
+                last_event = {"kind": e[0], "strength": round(float(e[2]), 2), "at": round(time.time(), 1)}
             sink.write(out)
+            if args.status and now - t_json >= 1.0:
+                t_json = now
+                tr, c = eng.tracker, eng.last_ctrl
+                lo, hi = tr.win_lo, tr.win_hi
+                write_status(args.status, {
+                    "reading": round(float(tr.s_slow), 4) if tr.connected else None,
+                    "range": [round(float(lo), 4), round(float(hi), 4)] if tr.connected and lo <= hi else None,
+                    "connected": bool(tr.connected),
+                    "input": label,
+                    "preset": eng.preset + 1,
+                    "preset_name": PRESETS[eng.preset][0],
+                    "rub": round(float(c["excitation"]), 2) if c else 0.0,
+                    "brightness": round(float(c["brightness"]), 2) if c else 0.0,
+                    "cpu": round(100 * cpu1 / max(1e-9, nblocks1 * BLOCK / SR), 1),
+                    "last_event": last_event,
+                    "strikes": tr.counts["strike"],
+                    "wood": tr.counts["wood"],
+                    "timestamp": round(time.time(), 1),
+                })
+                cpu1, nblocks1 = 0.0, 0
             if now - t_status >= 10.0:
                 t_status = now
                 tr, c = eng.tracker, eng.last_ctrl

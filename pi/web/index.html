@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#14181c">
+<title>Plant Singing Bowl</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>Plant Singing Bowl</h1>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="View">
+    <button type="button" role="tab" id="tab-controls" data-view="controls" aria-selected="true">Controls</button>
+    <button type="button" role="tab" id="tab-logs" data-view="logs" aria-selected="false">Logs</button>
+  </nav>
+
+  <section class="card" id="status" aria-live="off">
+    <div class="status-top">
+      <span class="dot" id="dot"></span>
+      <strong id="state">Connecting…</strong>
+      <span class="muted" id="age"></span>
+    </div>
+    <dl class="stats">
+      <div><dt>Reading</dt><dd id="s-reading">–</dd><small id="s-range"></small></div>
+      <div><dt>Preset</dt><dd id="s-preset">–</dd><small id="s-pname"></small></div>
+      <div class="wide"><dt>Rub</dt><dd><span class="meter"><i id="m-rub"></i></span><b id="s-rub">–</b></dd></div>
+      <div class="wide"><dt>Brightness</dt><dd><span class="meter"><i id="m-bri"></i></span><b id="s-bri">–</b></dd></div>
+      <div><dt>CPU</dt><dd id="s-cpu">–</dd></div>
+      <div><dt>Last event</dt><dd id="s-event">–</dd></div>
+    </dl>
+    <div class="engine" role="group" aria-label="Engine">
+      <button type="button" data-engine="bowl">Bowl engine</button>
+      <button type="button" data-engine="classic">Classic engine</button>
+    </div>
+  </section>
+
+  <div id="view-controls">
+    <div id="groups" class="groups"></div>
+    <p class="muted note">Anyone on this Wi-Fi can use this page. “Save &amp; apply” restarts the bowl engine, so the sound pauses for a few seconds.</p>
+  </div>
+
+  <section id="view-logs" class="card logs" hidden>
+    <div class="log-tools">
+      <label class="visually-hidden" for="log-unit">Log source</label>
+      <select id="log-unit">
+        <option value="bowl">Bowl</option>
+        <option value="classic">Classic</option>
+        <option value="ui">Web page</option>
+        <option value="all">All</option>
+      </select>
+      <button type="button" id="log-pause" aria-pressed="false">Pause</button>
+      <button type="button" id="log-copy">Copy</button>
+    </div>
+    <pre id="log-box" tabindex="0" aria-label="Log lines">Loading…</pre>
+    <p class="muted note" id="log-note">This boot only; the log lives in RAM and is erased on reboot.</p>
+  </section>
+</main>
+
+<div class="bar" id="bar">
+  <button type="button" id="undo" class="ghost" disabled>Undo</button>
+  <button type="button" id="reset" class="ghost">Reset</button>
+  <button type="button" id="save" class="primary">Save &amp; apply</button>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>

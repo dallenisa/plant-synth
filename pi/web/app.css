@@ -153,6 +153,43 @@ input[type=color] { width: 56px; height: 48px; padding: 3px; border-radius: 12px
 .panel .item[aria-current="true"] { background: rgba(111, 207, 151, .14); color: var(--accent); }
 .panel .none { color: var(--muted); padding: 10px 8px; margin: 0; }
 
+/* routing editor */
+.sub { font-size: .8rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 22px 0 6px;
+  padding-top: 14px; border-top: 1px solid var(--line); }
+.field output { color: var(--accent); font-weight: 400; margin-left: 6px; font-variant-numeric: tabular-nums; }
+.seg.three { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 4px; }
+.kbd { position: relative; height: 96px; margin-top: 8px; user-select: none; -webkit-user-select: none; }
+.kbd button { position: absolute; padding: 0; min-height: 0; border-radius: 0 0 8px 8px; }
+.kbd .white { top: 0; height: 100%; width: calc(100% / 7 - 2px); background: #cfd8de; border: 1px solid #9aa7b1; color: #24303a;
+  display: flex; align-items: flex-end; justify-content: center; padding-bottom: 6px; font-size: .75rem; }
+.kbd .black { top: 0; height: 58%; width: calc(60% / 7); background: #1a2026; border: 1px solid #55636e; z-index: 1; }
+.kbd .white[aria-pressed="true"] { background: var(--accent); border-color: #4aa774; color: var(--accent-ink); font-weight: 650; }
+.kbd .black[aria-pressed="true"] { background: #2f9e63; border-color: var(--accent); }
+.kbd .root::after { content: ""; position: absolute; top: 5px; left: calc(50% - 4px); width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
+.kbd .white.root::after { top: auto; bottom: 26px; }
+.ccrow { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px 4px; margin: 8px 0 12px; background: #1a2026; }
+.ccrow > b { display: block; margin-bottom: 2px; }
+.ccrow > small { display: block; color: var(--muted); font-size: .8rem; margin-bottom: 8px; }
+.ccrow .rng { margin: 0 0 6px; }
+.ccrow .rng input[type=range] { margin-top: 0; height: 36px; }
+.ccrow .check { margin: 0 0 10px; }
+.drow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; margin-bottom: 8px; }
+.drow > span { color: var(--muted); min-width: 4.5ch; font-size: .85rem; }
+.drow button { width: 48px; padding: 0; }
+#rt-drums-box { margin-top: 6px; }
+
+/* MIDI activity */
+.midi-cc { display: grid; gap: 8px; margin-bottom: 10px; }
+.midi-cc .ccline { display: grid; grid-template-columns: 5.5ch minmax(0, 1fr) auto; gap: 10px; align-items: center; font-size: .85rem; }
+.midi-cc .ccline b { color: var(--muted); font-weight: 600; }
+.midi-cc .ccline span { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; min-width: 9ch; }
+.midi-notes { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { font: 12px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; padding: 6px 8px; border-radius: 999px;
+  border: 1px solid var(--line); background: #1a2026; white-space: nowrap; }
+.chip i { font-style: normal; color: var(--accent); }
+.chip em { font-style: normal; color: var(--muted); }
+.chip.new { border-color: var(--accent); }
+
 /* settings */
 .groups { display: block; }
 .group { margin-bottom: 8px; break-inside: avoid; }

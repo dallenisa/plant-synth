@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "presets": [
     {
       "name": "Original - Tibetan bowl",
@@ -23,6 +23,45 @@
           "font": "gm",
           "bank": 0,
           "program": 89
+        },
+        "routing": {
+          "scale": null,
+          "transpose": 0,
+          "melody_octave_range": null,
+          "velocity": {
+            "min": 0,
+            "max": 127,
+            "curve": "linear"
+          },
+          "cc_map": {
+            "cc1": {
+              "target": "vibrato",
+              "min": 0,
+              "max": 127,
+              "invert": false,
+              "bend": 2
+            },
+            "cc11": {
+              "target": "expression",
+              "min": 0,
+              "max": 127,
+              "invert": false,
+              "bend": 2
+            }
+          },
+          "drums": {
+            "enabled": false,
+            "kit_program": 0,
+            "notes": [
+              36,
+              38,
+              42,
+              45,
+              47,
+              51,
+              49
+            ]
+          }
         }
       }
     },
@@ -48,6 +87,45 @@
           "font": "bowls",
           "bank": 0,
           "program": 2
+        },
+        "routing": {
+          "scale": null,
+          "transpose": 0,
+          "melody_octave_range": null,
+          "velocity": {
+            "min": 60,
+            "max": 127,
+            "curve": "linear"
+          },
+          "cc_map": {
+            "cc1": {
+              "target": "off",
+              "min": 0,
+              "max": 127,
+              "invert": false,
+              "bend": 2
+            },
+            "cc11": {
+              "target": "expression",
+              "min": 0,
+              "max": 127,
+              "invert": false,
+              "bend": 2
+            }
+          },
+          "drums": {
+            "enabled": false,
+            "kit_program": 0,
+            "notes": [
+              36,
+              38,
+              42,
+              45,
+              47,
+              51,
+              49
+            ]
+          }
         }
       }
     },
@@ -73,6 +151,45 @@
           "font": "bowls",
           "bank": 0,
           "program": 3
+        },
+        "routing": {
+          "scale": null,
+          "transpose": 0,
+          "melody_octave_range": null,
+          "velocity": {
+            "min": 60,
+            "max": 127,
+            "curve": "linear"
+          },
+          "cc_map": {
+            "cc1": {
+              "target": "off",
+              "min": 0,
+              "max": 127,
+              "invert": false,
+              "bend": 2
+            },
+            "cc11": {
+              "target": "expression",
+              "min": 0,
+              "max": 127,
+              "invert": false,
+              "bend": 2
+            }
+          },
+          "drums": {
+            "enabled": false,
+            "kit_program": 0,
+            "notes": [
+              36,
+              38,
+              42,
+              45,
+              47,
+              51,
+              49
+            ]
+          }
         }
       }
     },
@@ -98,6 +215,45 @@
           "font": "bowls",
           "bank": 0,
           "program": 2
+        },
+        "routing": {
+          "scale": null,
+          "transpose": 0,
+          "melody_octave_range": null,
+          "velocity": {
+            "min": 60,
+            "max": 127,
+            "curve": "linear"
+          },
+          "cc_map": {
+            "cc1": {
+              "target": "off",
+              "min": 0,
+              "max": 127,
+              "invert": false,
+              "bend": 2
+            },
+            "cc11": {
+              "target": "expression",
+              "min": 0,
+              "max": 127,
+              "invert": false,
+              "bend": 2
+            }
+          },
+          "drums": {
+            "enabled": false,
+            "kit_program": 0,
+            "notes": [
+              36,
+              38,
+              42,
+              45,
+              47,
+              51,
+              49
+            ]
+          }
         }
       }
     },
@@ -123,6 +279,45 @@
           "font": "bowls",
           "bank": 0,
           "program": 3
+        },
+        "routing": {
+          "scale": null,
+          "transpose": 0,
+          "melody_octave_range": null,
+          "velocity": {
+            "min": 60,
+            "max": 127,
+            "curve": "linear"
+          },
+          "cc_map": {
+            "cc1": {
+              "target": "off",
+              "min": 0,
+              "max": 127,
+              "invert": false,
+              "bend": 2
+            },
+            "cc11": {
+              "target": "expression",
+              "min": 0,
+              "max": 127,
+              "invert": false,
+              "bend": 2
+            }
+          },
+          "drums": {
+            "enabled": false,
+            "kit_program": 0,
+            "notes": [
+              36,
+              38,
+              42,
+              45,
+              47,
+              51,
+              49
+            ]
+          }
         }
       }
     },
@@ -148,6 +343,45 @@
           "font": "bowls",
           "bank": 0,
           "program": 4
+        },
+        "routing": {
+          "scale": null,
+          "transpose": 0,
+          "melody_octave_range": null,
+          "velocity": {
+            "min": 60,
+            "max": 127,
+            "curve": "linear"
+          },
+          "cc_map": {
+            "cc1": {
+              "target": "off",
+              "min": 0,
+              "max": 127,
+              "invert": false,
+              "bend": 2
+            },
+            "cc11": {
+              "target": "expression",
+              "min": 0,
+              "max": 127,
+              "invert": false,
+              "bend": 2
+            }
+          },
+          "drums": {
+            "enabled": false,
+            "kit_program": 0,
+            "notes": [
+              36,
+              38,
+              42,
+              45,
+              47,
+              51,
+              49
+            ]
+          }
         }
       }
     }

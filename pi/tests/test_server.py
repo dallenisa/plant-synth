@@ -100,6 +100,78 @@ class PresetsApi(Base):
         self.assertEqual(self.put("/api/presets", {"presets": pst.defaults()}).get_json()["file"], "ok")
 
 
+class RoutingApi(Base):
+    def test_save_and_reload_a_routing_block(self):
+        p = self.c.get("/api/presets").get_json()["presets"]
+        r = p[2]["classic"]["routing"]
+        r["scale"] = {"root": 9, "intervals": [0, 3, 5, 7, 10]}
+        r["transpose"] = -12
+        r["melody_octave_range"] = {"low": 48, "high": 84}
+        r["velocity"] = {"min": 30, "max": 110, "curve": "soft"}
+        r["cc_map"]["cc1"] = {"target": "filter", "min": 20, "max": 100, "invert": True, "bend": 2}
+        r["drums"] = {"enabled": True, "kit_program": 25, "notes": [36, 38, 42]}
+        j = self.put("/api/presets", {"presets": p}).get_json()
+        self.assertTrue(j["ok"])
+        self.assertEqual(j["presets"][2]["classic"]["routing"], r)
+        with open(os.path.join(self.dir, "presets.json")) as f:
+            on_disk = json.load(f)
+        self.assertEqual(on_disk["version"], 2)
+        self.assertEqual(on_disk["presets"][2]["classic"]["routing"], r)
+        self.assertEqual(self.c.get("/api/presets").get_json()["presets"][2]["classic"]["routing"], r)
+        # a preset without routing is filled in
+        q = copy.deepcopy(p)
+        del q[0]["classic"]["routing"]
+        got = self.put("/api/presets", {"presets": q}).get_json()["presets"][0]["classic"]["routing"]
+        self.assertEqual(got, pst.default_routing("gm"))
+
+    def test_invalid_routing_is_a_clear_400_and_writes_nothing(self):
+        p = pst.defaults()
+        p[1]["classic"]["routing"]["transpose"] = 40
+        p[3]["classic"]["routing"]["cc_map"]["cc1"]["target"] = "tremolo"
+        r = self.put("/api/presets", {"presets": p})
+        self.assertEqual(r.status_code, 400)
+        e = " ".join(r.get_json()["errors"])
+        self.assertIn("preset 2.classic.routing.transpose", e)
+        self.assertIn("preset 4.classic.routing.cc_map.cc1.target", e)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "presets.json")))
+
+    def test_a_version_1_file_on_disk_loads_with_the_old_defaults(self):
+        d = pst.defaults()
+        for q in d:
+            del q["classic"]["routing"]
+        with open(os.path.join(self.dir, "presets.json"), "w") as f:
+            json.dump({"version": 1, "presets": d}, f)
+        j = self.c.get("/api/presets").get_json()
+        self.assertEqual((j["file"], j["problem"]), ("ok", None))
+        self.assertEqual(j["presets"], pst.defaults())
+        # saving upgrades it, and Undo brings the v1 text back
+        self.put("/api/presets", {"presets": j["presets"]})
+        self.assertEqual(json.load(open(os.path.join(self.dir, "presets.json")))["version"], 2)
+        self.post("/api/presets/undo")
+        self.assertEqual(json.load(open(os.path.join(self.dir, "presets.json")))["version"], 1)
+
+    def test_instruments_serves_what_the_routing_editor_needs(self):
+        j = self.c.get("/api/instruments").get_json()
+        self.assertEqual([s["id"] for s in j["scales"]][:2], ["major", "minor"])
+        self.assertEqual(j["scales"][3]["intervals"], [0, 3, 5, 7, 10])
+        names = {d["note"]: d["name"] for d in j["drum_notes"]}
+        self.assertEqual((names[36], names[38], names[42], names[51], names[49]),
+                         ("Bass Drum 1", "Acoustic Snare", "Closed Hi-Hat", "Ride Cymbal 1", "Crash Cymbal 1"))
+        self.assertIn({"program": 25, "name": "TR-808"}, j["drum_kits"])
+        self.assertEqual(j["cc_targets"], ["off", "vibrato", "volume", "expression", "filter", "reverb", "chorus", "pan", "pitch_bend"])
+
+    def test_status_passes_the_classic_midi_activity_through(self):
+        snap = {"engine": "classic", "preset": 2, "preset_name": "x", "live_reload": True,
+                "midi": {"notes": [{"ch": 1, "note": 60, "out": 62, "vel": 90, "at": 1.0}],
+                         "cc": {"1": {"value": 5, "out": 5, "target": "vibrato", "at": 1.0}}},
+                "timestamp": round(time.time(), 1)}
+        with open(os.path.join(self.dir, "status.json"), "w") as f:
+            json.dump(snap, f)
+        st = self.c.get("/api/status").get_json()["status"]
+        self.assertEqual(st["midi"]["notes"][0]["out"], 62)
+        self.assertEqual(st["midi"]["cc"]["1"]["target"], "vibrato")
+
+
 class InstrumentsApi(Base):
     def test_without_bowls_sf2(self):
         j = self.c.get("/api/instruments").get_json()

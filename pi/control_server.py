@@ -462,7 +462,7 @@ def create_app(settings_path, status_path, dry_run=False, presets_path=None, bow
     def put_presets():
         try:
             data = body()
-            clean_list = pst.validate({"version": 1, "presets": data.get("presets")})
+            clean_list = pst.validate({"version": pst.VERSION, "presets": data.get("presets")})
             pstore.save(clean_list)
         except pst.PresetError as e:
             return presets_error(e)
@@ -511,6 +511,11 @@ def create_app(settings_path, status_path, dry_run=False, presets_path=None, bow
             "drums": pst.DRUM_KIT,
             "bowls": bowls,
             "bowls_note": bowls_note,
+            # for the classic engine's routing editor
+            "scales": pst.SCALES,
+            "drum_notes": [{"note": n, "name": nm} for n, nm in sorted(pst.DRUM_NAMES.items())],
+            "drum_kits": [{"program": n, "name": nm} for n, nm in pst.DRUM_KITS],
+            "cc_targets": list(pst.CC_TARGETS),
         })
 
     @app.post("/api/preview")

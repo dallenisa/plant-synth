@@ -30,7 +30,7 @@ leaf ──clips──► Circuit Playground Express ──USB-MIDI──► Ras
 | `circuitplayground/mushroom.py` | (source only) | Source of `mushroom.mpy`. **Don't copy it to the board** (see FAQ) |
 | `pi/bowl_resonator.py` | Pi home folder | Singing-bowl engine (modal synthesis, numpy, plays through `aplay`) |
 | `pi/bowl_settings.txt` | Pi home folder | Settings for the bowl engine |
-| `pi/presets.json`, `pi/presets.py` | Pi home folder | What each of the board's 6 presets sounds like, and the code both engines and the web page use to read it (see [Presets](#presets-what-each-button-sounds-like)) |
+| `pi/presets.json`, `pi/presets.py` | Pi home folder | What each of the board's 6 presets sounds like (sounds, scales, controller routing, drums), and the code both engines and the web page use to read it (see [Presets](#presets-what-each-button-sounds-like)) |
 | `pi/mushroom_synth.py` | Pi home folder | Classic engine: MIDI notes through FluidSynth |
 | `pi/make_bowls.py` | anywhere | Builds `bowls.sf2`, the singing-bowl sounds used by the classic engine |
 | `pi/control_server.py`, `pi/web/` | Pi home folder | Web control page for the bowl settings (see [Web control page](#web-control-page)) |
@@ -223,6 +223,8 @@ cp pi/control_server.py pi/presets.py ~/ && cp -r pi/web ~/
 cp -n pi/presets.json ~/                          # -n: never overwrite presets you've already edited
 # the engines must be the versions that reload live and write status.json:
 cp pi/bowl_resonator.py pi/mushroom_synth.py ~/ && sudo systemctl restart plantbowl
+# if the classic engine is the one you use, restart that one instead (never both: they share the sound card):
+#   sudo systemctl restart plantsynth
 sudo cp pi/systemd/plantui.service /etc/systemd/system/
 sudo install -m 0440 -o root -g root pi/sudoers.d/plantui /etc/sudoers.d/plantui   # re-run this when updating: it now also allows enable/disable --now
 sudo visudo -c                                   # must say "parsed OK"
@@ -267,7 +269,70 @@ is missing). Everything else (`root`, `resonance`, volume...) stays in `bowl_set
 
 `presets.json` can also be edited by hand (`"pitch_class"`: `null` or 0-11 with 0 = C; `"companions"`: up to three
 semitone numbers 0-24; instruments: `"font"` `"gm"` or `"bowls"`, `"bank"`, `"program"`; the drum kit is
-bank 128, program 0). The page and both engines check it the same way, and say what is wrong.
+bank 128, program 0). The page and both engines check it the same way, and say what is wrong. The file starts with
+`"version": 2`; version 1 files (from before the routing options below) still load, with the old sound exactly.
+
+### Classic engine: scales, controller routing and drums
+
+For the classic engine only (the bowl engine ignores these), each preset has a **Notes**, **Controllers** and
+**Drums** part in the editor's Classic section. They are saved in `classic.routing` and, like everything on the
+Presets tab, take effect within a second or two. With the defaults the board's notes play exactly as they always
+did. The board's firmware is unchanged: it still sends notes on channels 1 and 2, CC1 (how far the plant is from its
+baseline) on channel 1 and CC11 (its direction of change) on channel 2.
+
+![The routing controls on a phone](docs/web-routing-phone-s1.png)
+
+**Scale.** *Off* plays the notes the board sends. Choose a scale (major, natural minor, major or minor pentatonic,
+dorian, mixolydian, whole tone, blues, chromatic) and a **root**, and every note from the board is moved to the
+nearest note of that scale (a note exactly halfway goes down), in any octave. The little keyboard shows the notes;
+tap a key to add or remove it, which makes it *Custom*. The scale applies to the melody; the drone plays what the
+board sends. Example: root **A** with **Minor pentatonic** gives A C D E G, so a C♯ from the board becomes C.
+
+**Transpose** (−24 to +24 semitones) shifts the melody after the scale is applied. **Keep the melody within a range**
+sets a lowest and highest note; a note outside it moves up or down by whole octaves until it fits (so it keeps its
+letter), and if the range is shorter than an octave and has no such note it goes to the nearest limit.
+Example: a range of C3 to C6 stops a very high or low scale from the board turning shrill or muddy.
+
+**Velocity** reshapes how hard melody notes play: the quietest and loudest result, and a curve. *Linear* spreads the
+board's 1-127 evenly between them; *Soft* makes quiet playing louder (it needs less movement for a loud note);
+*Hard* does the opposite. The default for bowl sounds is 60-127 so soft notes stay audible (this is the old fixed
+rule, now just a setting); other sounds default to 0-127, which changes nothing.
+
+**Controllers.** Two rows, one per CC the board sends, each can be sent to *Off, Vibrato (CC1), Volume (CC7),
+Expression (CC11), Filter/brightness (CC74), Reverb send (CC91), Chorus send (CC93), Pan (CC10)* or *Pitch bend*
+(± 1-12 semitones). **Lowest / Highest value** squeeze the 0-127 range (for example 40-100 keeps the filter
+from closing completely) and **Invert** flips it (a quiet plant gives the high value). Defaults: CC1 to vibrato
+(off for bowl sounds, which wobble) and CC11 to expression, as before. Whether a target is audible depends on the
+SoundFont: FluidSynth passes every one of these on, but a SoundFont only reacts to a controller it has a modulator
+for (volume, expression, pan, reverb, chorus and pitch bend are standard; the filter/brightness CC74 is not in the
+basic SoundFont set, so try another target first if you hear nothing).
+
+**Drums.** Turn on *Play the melody as drums* and the melody notes play on MIDI channel 10 with a GM drum kit
+(Standard, Room, Power, Electronic, TR-808, Jazz, Brush, Orchestra, SFX) instead of the melody instrument. Each note
+of the scale plays one drum from your list, by name: the root plays the first, the next scale note the second and so
+on, wrapping round if the scale has more notes than the list. The default list is kick, snare, closed hat, low tom,
+mid tom, ride, crash, which suits a 7-note scale like major. With no scale the note letter picks the drum (C the
+first, C♯ the second...). Velocity still applies; transpose and range don't. The drone can stay on as a pad.
+
+**A darker sound when the plant is calm.** Scale: A, Minor pentatonic. Drums: off. Controllers: CC1 → *Filter /
+brightness*, lowest 20, highest 127, not inverted: CC1 is near 0 when the plant is still, so the filter stays
+closed and the sound is dark, and it opens as the plant is touched. (Use *Invert* for the opposite.)
+**A drum circle:** Scale: Minor pentatonic, Drums: on with the TR-808 kit and five drums (kick, snare, closed
+hat, low tom, ride), Velocity 50-127 *Soft*.
+
+**Held notes.** Each note the board starts is remembered together with the note it produced, so its release always
+ends that same note, even if you changed the preset, the scale or the drums in between. When you press a button, or
+save a change to the scale, transpose, range or drums of the playing preset, the held melody notes are released
+cleanly (no stuck notes); velocity and controller edits don't interrupt anything. The drone is only released when its
+instrument changes.
+
+**Preview** plays a short phrase through the routing (a rising phrase on the melody, or a run through the scale's
+drums, plus a drone note), so what you hear is what the board will produce.
+
+**MIDI activity.** With the classic engine running, the **Controls** tab shows the last 20 notes the board played
+(the note it sent, and `→` the note or drum it became), and the latest CC1 and CC11 values with what they were sent
+to, so you can tune by watching. It comes from `status.json`, which the classic engine now writes too
+(`--status` changes where).
 
 **If `presets.json` is invalid** (a typo from hand-editing, or a damaged copy): at start-up the engines log
 `presets: presets.json is invalid: ... -- using the built-in presets` (see the Logs tab, or

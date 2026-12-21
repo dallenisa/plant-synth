@@ -43,6 +43,12 @@
   </section>
 
   <div id="view-controls">
+    <section class="card" id="midi" hidden>
+      <h2>MIDI activity</h2>
+      <div id="midi-cc" class="midi-cc"></div>
+      <div id="midi-notes" class="midi-notes"></div>
+      <p class="muted small" id="midi-empty">Waiting for notes from the board…</p>
+    </section>
     <div id="groups" class="groups"></div>
     <p class="muted note">Anyone on this Wi-Fi can use this page. “Save &amp; apply” restarts the bowl engine, so the sound pauses for a few seconds.</p>
   </div>
@@ -90,6 +96,43 @@
       <div class="field"><span>Drone</span>
         <button type="button" class="picker" id="pick-drone" aria-expanded="false"></button>
         <div class="panel" id="panel-drone" hidden></div>
+      </div>
+
+      <h3 class="sub">Notes</h3>
+      <label class="field"><span>Scale</span><select id="rt-scale" aria-describedby="rt-scale-note"></select></label>
+      <div class="field" id="rt-scale-box">
+        <label><span>Root</span><select id="rt-root"></select></label>
+        <div class="kbd" id="rt-kbd" role="group" aria-label="Notes of the scale (tap a key to add or remove it)"></div>
+      </div>
+      <p class="muted small" id="rt-scale-note"></p>
+      <div class="field"><span id="l-tr">Transpose <output id="rt-tr-val"></output></span>
+        <input type="range" id="rt-tr" min="-24" max="24" step="1" aria-labelledby="l-tr">
+      </div>
+      <label class="check"><input type="checkbox" id="rt-range-on"><span>Keep the melody within a range<small>Notes outside it move up or down by octaves.</small></span></label>
+      <div class="field two" id="rt-range">
+        <label class="grow"><span>Lowest</span><select id="rt-low"></select></label>
+        <label class="grow"><span>Highest</span><select id="rt-high"></select></label>
+      </div>
+      <div class="field"><span id="l-vel">Velocity <output id="rt-vel-val"></output></span>
+        <input type="range" id="rt-vmin" min="0" max="127" step="1" aria-label="Quietest velocity">
+        <input type="range" id="rt-vmax" min="0" max="127" step="1" aria-label="Loudest velocity">
+        <div class="seg three" id="rt-curve" role="group" aria-label="Velocity curve">
+          <button type="button" data-v="linear">Linear</button><button type="button" data-v="soft">Soft</button><button type="button" data-v="hard">Hard</button>
+        </div>
+      </div>
+
+      <h3 class="sub">Controllers</h3>
+      <div id="rt-cc"></div>
+
+      <h3 class="sub">Drums</h3>
+      <label class="check"><input type="checkbox" id="rt-drums"><span>Play the melody as drums<small>On MIDI channel 10, GM drum kit. The drone stays a pad.</small></span></label>
+      <div id="rt-drums-box">
+        <label class="field"><span>Drum kit</span><select id="rt-kit"></select></label>
+        <div class="field"><span id="l-dn">Drum for each note of the scale</span>
+          <div id="rt-dnotes" aria-labelledby="l-dn"></div>
+          <button type="button" id="rt-dadd" class="ghost">+ Add a drum</button>
+          <small id="rt-dhelp"></small>
+        </div>
       </div>
       <p class="muted small" id="ed-note"></p>
     </div>

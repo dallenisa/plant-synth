@@ -162,6 +162,13 @@ input[type=color] { width: 56px; height: 48px; padding: 3px; border-radius: 12px
 .sub { font-size: .8rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 22px 0 6px;
   padding-top: 14px; border-top: 1px solid var(--line); }
 .field output { color: var(--accent); font-weight: 400; margin-left: 6px; font-variant-numeric: tabular-nums; }
+.seg.five { grid-template-columns: repeat(6, minmax(0, 1fr)); }           /* 3 + 2 on a phone */
+.seg.five button { grid-column: span 2; padding-left: 6px; padding-right: 6px; }
+.seg.five button:nth-child(n+4) { grid-column: span 3; }
+@media (min-width: 560px) {
+  .seg.five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .seg.five button, .seg.five button:nth-child(n+4) { grid-column: auto; }
+}
 .seg.three { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 4px; }
 .kbd { position: relative; height: 96px; margin-top: 8px; user-select: none; -webkit-user-select: none; }
 .kbd button { position: absolute; padding: 0; min-height: 0; border-radius: 0 0 8px 8px; }

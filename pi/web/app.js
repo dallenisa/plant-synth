@@ -239,6 +239,7 @@
     "minor 6th", "major 6th", "minor 7th", "major 7th", "octave", "octave + minor 2nd", "ninth",
     "octave + minor 3rd", "octave + major 3rd", "octave + fourth", "octave + tritone", "twelfth",
     "octave + minor 6th", "octave + major 6th", "octave + minor 7th", "octave + major 7th", "two octaves"];
+  var MATERIAL_NAMES = { metal: "Metal", crystal: "Crystal", glass: "Glass", bronze: "Bronze", wood: "Wood" };
   var BOWL_NAMES = ["Crystal bowl", "Tibetan bowl", "Crystal drone", "Tibetan drone", "Binaural drone"];
 
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
@@ -265,7 +266,7 @@
     var b = p.bowl;
     var pitch = b.pitch_class === null ? "follows root" : NOTES[b.pitch_class];
     var comp = b.companions.length ? " + " + b.companions.map(function (c) { return INTERVALS[c]; }).join(", ") : "";
-    return (b.material === "metal" ? "Metal" : "Crystal") + " · " + pitch + comp + (b.binaural ? " · binaural" : "");
+    return (MATERIAL_NAMES[b.material] || b.material) + " · " + pitch + comp + (b.binaural ? " · binaural" : "");
   }
 
   function openPresets() {

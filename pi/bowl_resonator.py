@@ -318,6 +318,18 @@ MATERIALS = {
     "crystal": {"modes": (1.0, 2.71, 5.10), "rub": (1.0, 0.13, 0.035),
                 "strike": (1.0, 0.22, 0.06), "split": (0.22, 0.5, 0.9),
                 "twin": (0.3, 0.5, 0.5), "t60": 1.3, "gain": 1.0},
+    # wine glass: near-harmonic, bright, long clear ring, only a faint wobble
+    "glass": {"modes": (1.0, 2.01, 3.03, 4.06), "rub": (1.0, 0.42, 0.22, 0.10),
+              "strike": (1.0, 0.70, 0.45, 0.28), "split": (0.12, 0.2, 0.3, 0.4),
+              "twin": (0.2, 0.3, 0.3, 0.3), "t60": 1.5, "gain": 0.87},
+    # bronze temple bell: strongly inharmonic partials, long ring, slow deep beating
+    "bronze": {"modes": (1.0, 2.43, 4.10, 6.52), "rub": (1.0, 0.50, 0.28, 0.12),
+               "strike": (1.0, 0.75, 0.50, 0.30), "split": (0.18, 0.3, 0.45, 0.6),
+               "twin": (0.85, 0.8, 0.7, 0.7), "t60": 1.6, "gain": 0.65},
+    # hollow wooden bowl: few modes, short warm ring, mostly struck (almost no rubbed tone)
+    "wood": {"modes": (1.0, 2.6, 5.4), "rub": (0.12, 0.03, 0.008),
+             "strike": (1.0, 0.45, 0.18), "split": (0.5, 1.1, 1.8),
+             "twin": (0.3, 0.4, 0.4), "t60": 0.3, "gain": 2.5},
 }
 
 # The bowl variations chosen with the Circuit Playground's buttons live in presets.json (see presets.py

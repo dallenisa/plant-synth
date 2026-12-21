@@ -63,7 +63,7 @@ class Validation(unittest.TestCase):
 
     def test_clear_messages(self):
         cases = [
-            (lambda p: p[0]["bowl"].update(material="glass"), 'preset 1.bowl.material: must be "metal" or "crystal"'),
+            (lambda p: p[0]["bowl"].update(material="steel"), 'preset 1.bowl.material: must be "metal", "crystal", "glass", "bronze" or "wood"'),
             (lambda p: p[1]["bowl"].update(pitch_class=12), "preset 2.bowl.pitch_class"),
             (lambda p: p[1]["bowl"].update(pitch_class=True), "preset 2.bowl.pitch_class"),
             (lambda p: p[3]["bowl"].update(companions=[1, 2, 3, 4]), "preset 4.bowl.companions: must be a list of at most 3"),

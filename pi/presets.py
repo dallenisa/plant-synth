@@ -14,7 +14,7 @@ import tempfile
 import time
 
 N_PRESETS = 6
-MATERIALS = ("metal", "crystal")
+MATERIALS = ("metal", "crystal", "glass", "bronze", "wood")
 FONTS = ("gm", "bowls")
 MAX_COMPANIONS = 3
 CONTROL_PORT = 9977             # UDP, 127.0.0.1 only: the running engine listens, the web page's Preview talks to it
@@ -395,7 +395,7 @@ def validate(data):
         bowl = p["bowl"]
         if _keys(bowl, w + ".bowl", ("material", "pitch_class", "companions", "binaural"), errs):
             if bowl["material"] not in MATERIALS:
-                errs.append('%s.bowl.material: must be "metal" or "crystal"' % w)
+                errs.append("%s.bowl.material: must be %s" % (w, ', '.join('"%s"' % m for m in MATERIALS[:-1]) + ' or "%s"' % MATERIALS[-1]))
             pc = bowl["pitch_class"]
             if pc is not None and (not _is_int(pc) or not 0 <= pc <= 11):
                 errs.append("%s.bowl.pitch_class: must be null (follow the root setting) or a whole number 0-11 (0 = C)" % w)

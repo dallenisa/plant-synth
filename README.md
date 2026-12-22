@@ -246,8 +246,20 @@ To try the page on a PC without a Pi: `python control_server.py --dry-run --port
 The board's six presets (buttons A and B) are defined in **`presets.json`**, next to the scripts. The **Presets**
 tab edits it: six cards (number, colour, name); tap one to change
 
-- **Bowl engine:** material (metal or crystal), the main pitch as a note name or *follow the root setting*,
+- **Bowl engine:** material (one of five, below), the main pitch as a note name or *follow the root setting*,
   up to three companion bowls as intervals above it (fifth, octave, ninth, ...), and the binaural hum;
+  The materials (bowl engine only; all are tuned to about the same loudness, so changing one doesn't jump the volume):
+  - **Metal**: Tibetan bowl, warm and slightly inharmonic, with a noticeable shimmer (the original sound).
+  - **Crystal**: quartz bowl, an almost pure tone with a long ring and a slow gentle pulse.
+  - **Glass**: a wine glass: near-harmonic and bright, with a long, clear ring and very little wobble.
+  - **Bronze**: a temple bell: strongly inharmonic partials, a long ring and slow, deep beating.
+  - **Wood**: a hollow wooden bowl: few modes and a short warm ring; it sounds mostly when struck, with little rubbed tone.
+
+  Each one uses at most four modes per bowl, so the Pi 3's load is the same as before. Existing `presets.json` files
+  need no change. The classic engine and `make_bowls.py` (the sampled `bowls.sf2`) are unchanged: materials are for
+  the bowl engine's own sound only.
+
+  ![The five material buttons in the preset editor on a phone](docs/web-materials-phone.png)
 - **Classic engine:** the melody and the drone instrument, picked from a searchable list of the 128 General MIDI
   sounds in their families, the GM drum kit, and the programs found in `bowls.sf2` (if it's next to the
   scripts). The drone can be switched off.

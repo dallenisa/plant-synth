@@ -5,9 +5,13 @@
 # (if both are there, the board picks the .py and runs out of memory again).
 # To rebuild after editing:  mpy-cross mushroom.py   (use CircuitPython 10.x mpy-cross)
 #
-# How it works: the plant/mushroom is the bottom half of a voltage divider
-# (3.3V -> R_FIXED -> A1 -> electrodes -> GND). As its conductance shifts, the
-# voltage on A1 moves, and run() turns those movements into USB-MIDI:
+# How it works: the plant/mushroom's resistance becomes a reading from 0.0 to 1.0
+# (higher = more resistance), measured in one of two ways (SENSOR in code.py):
+#   "555"     the leaf is R2 of a TLC555 astable whose output drives A1; the
+#             period gives R2, and reading = R2 / (R2 + R_REF)
+#   "divider" the leaf is the bottom half of a voltage divider
+#             (3.3V -> R_FIXED -> A1 -> electrodes -> GND)
+# run() turns the reading's movements into USB-MIDI:
 #   melody channel  notes triggered by sudden changes
 #   drone channel   a held note that shifts when the baseline drifts
 #   CC1  (melody)   how far the signal is from its baseline
@@ -60,16 +64,113 @@ def ticks_add(a, d):
     return (a + d) & _MASK
 
 
+_OPEN_MS = 200       # 555: no pulses for this long = open circuit
+_SHORT_US = 50       # 555: a shorter period = electrodes touching (leaf under ~31k)
+_FAST_US = 100       # 555: below this period, only listen now and then
+_NAP_MS = 200
+_GATE_MS = 500       # 555 without pulseio: how long countio counts for
+
+
+def period_to_r2(period_us, r1, c_nf):
+    # period = 0.693 * (R1 + 2 * R2) * C  (us / nF = kOhm)
+    return max(0.0, (period_us * 1000 / (0.693 * c_nf) - r1) / 2)
+
+
+class Timer555:
+    # read() returns the equivalent divider reading R2 / (R2 + R_REF).
+    def __init__(self, pin, r1, c_nf, r_ref):
+        self.r1 = r1
+        self.c_nf = c_nf
+        self.r_ref = r_ref
+        self.x = 1.0             # open until pulses arrive
+        self.hz = 0.0
+        self.napping = False
+        self.counter = None
+        self.t_last = self.t_wake = supervisor.ticks_ms()
+        try:
+            import pulseio
+            self.pulses = pulseio.PulseIn(pin, maxlen=32)
+            self.how = "pulseio"
+        except (ImportError, ValueError, RuntimeError):
+            import countio
+            self.counter = countio.Counter(pin, edge=countio.Edge.RISE)
+            self.how = "countio"
+
+    def _set(self, period_us):   # 0 = open circuit
+        if not period_us:
+            self.x, self.hz = 1.0, 0.0
+            return
+        self.hz = 1000000 / period_us
+        if period_us < _SHORT_US:
+            self.x = 0.0
+        else:
+            r2 = period_to_r2(period_us, self.r1, self.c_nf)
+            self.x = r2 / (r2 + self.r_ref)
+
+    def read(self):              # never blocks
+        t = supervisor.ticks_ms()
+        if self.counter is not None:
+            dt = ticks_diff(t, self.t_last)
+            if dt >= _GATE_MS:
+                n = self.counter.count
+                self.counter.reset()
+                self.t_last = t
+                self._set(dt * 1000 / n if n else 0)
+            return self.x
+        p = self.pulses
+        if self.napping:
+            if ticks_diff(t, self.t_wake) >= 0:
+                self.napping = False
+                p.clear()
+                p.resume()
+                self.t_last = t
+            return self.x
+        n = len(p) & ~1          # whole high+low pairs; which comes first doesn't matter
+        if n:
+            s = 0
+            for i in range(n):
+                d = p[i]
+                if d >= 65535:   # pulseio's maximum: a gap, not a pulse
+                    s = 0
+                    break
+                s += d
+            p.clear()            # must be emptied, or pulseio pauses itself
+            self.t_last = t
+            self._set(2 * s / n)
+            if 0 < s * 2 < _FAST_US * n:   # so fast the interrupts would swamp the board
+                p.pause()
+                self.napping = True
+                self.t_wake = ticks_add(t, _NAP_MS)
+                return self.x
+        elif ticks_diff(t, self.t_last) >= _OPEN_MS:
+            self.t_last = ticks_add(t, -_OPEN_MS)
+            self._set(0)
+        if p.paused:             # it gave up because we didn't empty it in time
+            p.clear()
+            p.resume()
+        return self.x
+
+
 def run(R_FIXED=1000000, SENSITIVITY=2.5, PRESET=1, ROOT=60, SCALE=(0, 2, 4, 7, 9),
         OCTAVES=2, MELODY_CH=0, DRONE_CH=1, DRONE_DEGREES=(0, 3, 4, 1),
         MAX_VOICES=4, MIN_GAP_MS=120, PLOT=False,
         SAMPLE_MS=10, OVERSAMPLE=16, WINDOW_MS=150, FAST_TAU_MS=80,
         SLOW_TAU_MS=8000, RANGE_TAU_MS=20000, NOISE_ALPHA=0.03,
         NOISE_FLOOR=0.00003, WARMUP_MS=4000, DRONE_DRIFT=0.01,
-        DRONE_MAX_HOLD_MS=120000):
+        DRONE_MAX_HOLD_MS=120000,
+        SENSOR="divider", SENSOR_PIN=None, TIMER_R1=10000, TIMER_C_NF=1.0,
+        R_REF=1000000):
 
     now = supervisor.ticks_ms
-    adc = analogio.AnalogIn(board.A1)
+    pin = board.A1 if SENSOR_PIN is None else SENSOR_PIN
+    timer = adc = None
+    if SENSOR == "555":
+        timer = Timer555(pin, TIMER_R1, TIMER_C_NF, R_REF)
+        R_FIXED = R_REF          # so the status line shows the leaf's resistance
+    elif SENSOR == "divider":
+        adc = analogio.AnalogIn(pin)
+    else:
+        raise ValueError('SENSOR must be "555" or "divider"')
     pixels = neopixel.NeoPixel(board.NEOPIXEL, 10, brightness=0.1, auto_write=False)
     midi = usb_midi.ports[1]
     btn_a = digitalio.DigitalInOut(board.BUTTON_A)
@@ -90,6 +191,9 @@ def run(R_FIXED=1000000, SENSITIVITY=2.5, PRESET=1, ROOT=60, SCALE=(0, 2, 4, 7, 
         for _ in range(OVERSAMPLE):
             s += adc.value
         return s / (OVERSAMPLE * 65535.0)
+
+    if timer is not None:
+        read = timer.read
 
     voices = []          # [note, release_tick]
     drone_note = None
@@ -180,8 +284,10 @@ def run(R_FIXED=1000000, SENSITIVITY=2.5, PRESET=1, ROOT=60, SCALE=(0, 2, 4, 7, 
     all_off()
     announce()
     gc.collect()
-    print("Mushroom MIDI running. R_FIXED = %d ohms, sensitivity %.1f, free RAM %d bytes"
-          % (R_FIXED, SENSITIVITY, gc.mem_free()))
+    print("Mushroom MIDI running. %s = %d ohms, sensitivity %.1f, free RAM %d bytes"
+          % ("R_REF" if timer else "R_FIXED", R_FIXED, SENSITIVITY, gc.mem_free()))
+    if timer:
+        print("Sensor: 555 timer, measured with %s" % timer.how)
     print("Preset %d: %s  (button A = next, B = previous)" % (preset + 1, name))
 
     while True:
@@ -252,7 +358,8 @@ def run(R_FIXED=1000000, SENSITIVITY=2.5, PRESET=1, ROOT=60, SCALE=(0, 2, 4, 7, 
             if x >= OPEN_LEVEL:
                 print("No contact: check electrodes/clips (reading %.3f)" % x)
             else:
-                print("Shorted, or R_FIXED far too large (reading %.3f)" % x)
+                print("Shorted%s (reading %.3f)"
+                      % ("" if timer else ", or R_FIXED far too large", x))
 
         # --- status line every 2 s, even with no signal -----------------
         if ticks_diff(t, t_log) >= 2000:
@@ -270,6 +377,8 @@ def run(R_FIXED=1000000, SENSITIVITY=2.5, PRESET=1, ROOT=60, SCALE=(0, 2, 4, 7, 
             rng_txt = "(%.3f-%.3f)" % (x_lo, x_hi) if x_hi >= x_lo else ""
             print("reading %.3f %s | between electrodes %s | %s | blips %d | voices %d"
                   % (x, rng_txt, est, state, blips, len(voices)))
+            if timer:
+                print("555: %.1f Hz | leaf %s" % (timer.hz, est))
             x_lo, x_hi, blips = 2.0, -1.0, 0
 
         if not (inrange and contact):

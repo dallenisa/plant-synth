@@ -25,9 +25,10 @@ leaf ──clips──► Circuit Playground Express ──USB-MIDI──► Ras
 
 | Path | Goes on | What it is |
 |---|---|---|
-| `circuitplayground/code.py` | CIRCUITPY drive | Settings for the board (starting preset, resistor value, scale for the classic engine) |
+| `circuitplayground/code.py` | CIRCUITPY drive | Settings for the board (sensor mode, starting preset, resistor values, scale for the classic engine) |
 | `circuitplayground/mushroom.mpy` | CIRCUITPY drive | The board's engine, precompiled for **CircuitPython 10.x** |
 | `circuitplayground/mushroom.py` | (source only) | Source of `mushroom.mpy`. **Don't copy it to the board** (see FAQ) |
+| `circuitplayground/tests/` | (PC only) | Tests for the board's sensor code, run with fake hardware |
 | `pi/bowl_resonator.py` | Pi home folder | Singing-bowl engine (modal synthesis, numpy, plays through `aplay`) |
 | `pi/bowl_settings.txt` | Pi home folder | Settings for the bowl engine |
 | `pi/presets.json`, `pi/presets.py` | Pi home folder | What each of the board's 6 presets sounds like (sounds, scales, controller routing, drums), and the code both engines and the web page use to read it (see [Presets](#presets-what-each-button-sounds-like)) |
@@ -44,11 +45,50 @@ leaf ──clips──► Circuit Playground Express ──USB-MIDI──► Ras
 
 - Adafruit **Circuit Playground Express** (CircuitPython 10.x)
 - **Raspberry Pi 3 Model B** with Raspberry Pi OS (64-bit), and powered speakers or headphones on its 3.5 mm jack
-- A **1 MΩ resistor** (or ten 100 kΩ in series), a few jumper wires, two **alligator clips**
+- For the 555 sensor: a breadboard, a **TLC555** timer (the CMOS part, **not an NE555**), **10 kΩ** and **1 kΩ**
+  resistors and a **220 pF** capacitor (marked **221**). Or, for the divider instead: a **1 MΩ resistor** (or ten 100 kΩ in series)
+- A few jumper wires, two **alligator clips**
 - Electrodes: small squares of **aluminium foil** folded over the leaf, plus a little **damp paper
   towel** under each for a good contact. For mushrooms, push jumper-wire pins into the stem instead.
 
 ### Wiring
+
+There are two ways to measure the leaf. Choose with `SENSOR` in `code.py`.
+
+#### 555 timer (`SENSOR="555"`, the default)
+
+A TLC555 astable on a breadboard, powered from the board's 3.3V. The leaf is its R2, so the leaf's resistance
+sets the output frequency, and the board times the pulses.
+
+```
+board 3.3V ──► pin 8 (VCC), pin 4 (RESET)          board GND ──► pin 1 (GND)
+
+3.3V ──[ 10 kΩ ]── pin 7 (DISCH)
+                   pin 7 ── clip ──► electrode 1 ~~ leaf ~~ electrode 2 ── clip ──► pins 6 + 2
+                                                                   pins 6 + 2 (joined) ──[ 220 pF ]── GND
+pin 3 (OUT) ──[ 1 kΩ ]── board A1
+```
+
+Use a **TLC555** (or another CMOS 555). An NE555 needs at least 4.5 V, and its bias currents are far too large
+for a leaf of several megohms.
+
+With R1 = 10 kΩ, R2 = the leaf and C = 220 pF (marked 221): `f = 1.44 / ((R1 + 2*R2) * C)`, so a 12 MΩ leaf
+gives a square-ish wave of about 270 Hz. The board turns the period back into R2 and then into the same 0-1 reading
+the divider gives, `R2 / (R2 + R_REF)`, so the Pi needs no changes. Set `TIMER_R1` and `TIMER_C_NF` to the parts
+you used, and `R_REF` near your leaf's resting resistance, which centres the reading near 0.5 (the default is
+12 MΩ). No pulses for 0.2 s means open circuit; a very fast output means the electrodes are touching.
+
+Keep the output well above 60 Hz. In testing, a 1 nF capacitor put it near 60 Hz, where the 555 locked to mains
+hum; 220 pF works. **If the `555:` line sits at exactly 60.0 Hz**, re-wet the electrodes and twist the two leaf
+leads together.
+
+The status line is followed by the measurement, for example `555: 273.2 Hz | leaf ~12000 kOhm`. At start-up the
+board prints whether it times pulses with `pulseio` (normal) or, if that isn't available, counts them with
+`countio`, which updates only twice a second and is much coarser.
+
+#### Voltage divider (`SENSOR="divider"`)
+
+The original wiring still works: set `SENSOR="divider"` in `code.py`.
 
 ```
 3.3V pad ──[ 1 MΩ ]── A1 pad ── clip ──► electrode 1 (foil on the leaf)
@@ -56,7 +96,8 @@ GND pad  ────────────────────── clip
 ```
 
 The plant is the lower half of a voltage divider. Set `R_FIXED` in `code.py` to the resistor's value.
-The board prints the plant's resistance every 2 s; a reading between about 0.3 and 0.8 works best.
+
+In both modes the board prints the plant's resistance every 2 s; a reading between about 0.3 and 0.8 works best.
 
 ---
 
@@ -357,6 +398,7 @@ If **Preview** says the engine didn't answer, the engine isn't running or is an 
 UDP port 9977 on `127.0.0.1` only (`--control-port` changes it).
 
 **Tests** (no Pi needed): `cd pi && python -m unittest discover -s tests -v` (needs `numpy` and `flask`).
+Board sensor code (plain Python, nothing to install): `cd circuitplayground && python -m unittest discover -s tests -v`.
 `python bowl_resonator.py --simulate --no-audio` runs the bowl engine in real time without a sound card, handy
 for watching a preset edit being picked up.
 
@@ -407,7 +449,8 @@ Leave the Pi itself on automatic (DHCP): the reservation is made in the router, 
 
 ## How it works
 
-**Board (`mushroom.py`).** Reads A1 at 100 Hz with 16x oversampling, filters it, and sends over USB-MIDI:
+**Board (`mushroom.py`).** Takes a reading 100 times a second (in 555 mode from the pulses on A1 timed since the
+last one; in divider mode from A1's voltage with 16x oversampling), filters it, and sends over USB-MIDI:
 
 | MIDI | Meaning | Used by |
 |---|---|---|
@@ -455,12 +498,17 @@ The Circuit Playground can't compile the engine itself. Use `mushroom.mpy`, and 
 
 **The board's reading is above 0.9, or says `NO CONTACT`.**
 The contact is too dry. Put damp paper towel under the foil and clip onto the flat part of the leaf.
-If the plant's resistance is still far above the resistor, add resistance in series and update `R_FIXED`.
+If the plant's resistance is still far above the resistor, raise `R_REF` (555), or add resistance in series and
+update `R_FIXED` (divider).
 
 **All the pixels go red and the sound drops out when I touch the plant.**
 The reading briefly jumps out of range: the leaf or clip moves, or your hand adds mains hum. Blips under
 about 1 s are ignored. If it keeps happening, re-wet the contacts and tape the wires so the clips don't
 pull on the leaf.
+
+**555 mode says `NO CONTACT` with the electrodes on.**
+No pulses are reaching A1. Check that pin 4 and pin 8 are both on 3.3V, pin 1 and the capacitor are on the
+board's GND, pins 6 and 2 are joined, and pin 3 goes to A1 through the 1 kΩ.
 
 **The bowl engine says `connected, but no electrode data`.**
 The board has older firmware. Copy the current `mushroom.mpy` to CIRCUITPY.
@@ -517,7 +565,7 @@ analog audio and too little CPU for the synth.
 Inspired by [PlantWave](https://plantwave.com) and the open-source
 [Biodata Sonification](https://www.tindie.com/products/e4progress/biodata-sonification-midi-interface-arduino-shield/)
 project by Electricity for Progress, whose design measures the plant with a 555 timer
-(more sensitive than the voltage divider used here).
+(more sensitive than a voltage divider; the `555` sensor mode here works the same way).
 
 ---
 

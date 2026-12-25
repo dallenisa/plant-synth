@@ -46,7 +46,7 @@ leaf ──clips──► Circuit Playground Express ──USB-MIDI──► Ras
 - Adafruit **Circuit Playground Express** (CircuitPython 10.x)
 - **Raspberry Pi 3 Model B** with Raspberry Pi OS (64-bit), and powered speakers or headphones on its 3.5 mm jack
 - For the 555 sensor: a breadboard, a **TLC555** timer (the CMOS part, **not an NE555**), **10 kΩ** and **1 kΩ**
-  resistors and a **1 nF** capacitor. Or, for the divider instead: a **1 MΩ resistor** (or ten 100 kΩ in series)
+  resistors and a **220 pF** capacitor (marked **221**). Or, for the divider instead: a **1 MΩ resistor** (or ten 100 kΩ in series)
 - A few jumper wires, two **alligator clips**
 - Electrodes: small squares of **aluminium foil** folded over the leaf, plus a little **damp paper
   towel** under each for a good contact. For mushrooms, push jumper-wire pins into the stem instead.
@@ -65,20 +65,24 @@ board 3.3V ──► pin 8 (VCC), pin 4 (RESET)          board GND ──► pin
 
 3.3V ──[ 10 kΩ ]── pin 7 (DISCH)
                    pin 7 ── clip ──► electrode 1 ~~ leaf ~~ electrode 2 ── clip ──► pins 6 + 2
-                                                                   pins 6 + 2 (joined) ──[ 1 nF ]── GND
+                                                                   pins 6 + 2 (joined) ──[ 220 pF ]── GND
 pin 3 (OUT) ──[ 1 kΩ ]── board A1
 ```
 
 Use a **TLC555** (or another CMOS 555). An NE555 needs at least 4.5 V, and its bias currents are far too large
 for a leaf of several megohms.
 
-With R1 = 10 kΩ, R2 = the leaf and C = 1 nF: `f = 1.44 / ((R1 + 2*R2) * C)`, so a 4 MΩ leaf gives a
-square-ish wave of about 180 Hz. The board turns the period back into R2 and then into the same 0-1 reading
+With R1 = 10 kΩ, R2 = the leaf and C = 220 pF (marked 221): `f = 1.44 / ((R1 + 2*R2) * C)`, so a 12 MΩ leaf
+gives a square-ish wave of about 270 Hz. The board turns the period back into R2 and then into the same 0-1 reading
 the divider gives, `R2 / (R2 + R_REF)`, so the Pi needs no changes. Set `TIMER_R1` and `TIMER_C_NF` to the parts
-you used, and `R_REF` near your leaf's resistance for the best sensitivity (at the default 1 MΩ, a 4 MΩ leaf
-reads 0.8). No pulses for 0.2 s means open circuit; a very fast output means the electrodes are touching.
+you used, and `R_REF` near your leaf's resting resistance, which centres the reading near 0.5 (the default is
+12 MΩ). No pulses for 0.2 s means open circuit; a very fast output means the electrodes are touching.
 
-The status line is followed by the measurement, for example `555: 180.2 Hz | leaf ~4000 kOhm`. At start-up the
+Keep the output well above 60 Hz. In testing, a 1 nF capacitor put it near 60 Hz, where the 555 locked to mains
+hum; 220 pF works. **If the `555:` line sits at exactly 60.0 Hz**, re-wet the electrodes and twist the two leaf
+leads together.
+
+The status line is followed by the measurement, for example `555: 273.2 Hz | leaf ~12000 kOhm`. At start-up the
 board prints whether it times pulses with `pulseio` (normal) or, if that isn't available, counts them with
 `countio`, which updates only twice a second and is much coarser.
 

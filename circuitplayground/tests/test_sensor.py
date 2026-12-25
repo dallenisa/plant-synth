@@ -14,7 +14,7 @@ import record_divider  # noqa: E402
 SOURCE = os.path.join(HERE, "..", "mushroom.py")
 
 
-def period_us(r2, r1=10000, c_nf=1.0):
+def period_us(r2, r1=10000, c_nf=0.22):
     return 0.693 * (r1 + 2 * r2) * c_nf / 1000
 
 
@@ -23,21 +23,21 @@ class Maths(unittest.TestCase):
         self.m = fakes.load(fakes.World(), SOURCE)
 
     def test_period_to_resistance(self):
-        for r2 in (100e3, 1e6, 4e6, 20e6):
-            self.assertAlmostEqual(self.m.period_to_r2(period_us(r2), 10000, 1.0), r2, delta=1)
+        for r2 in (1e6, 4e6, 12e6, 50e6):
+            self.assertAlmostEqual(self.m.period_to_r2(period_us(r2), 10000, 0.22), r2, delta=1)
         self.assertAlmostEqual(self.m.period_to_r2(period_us(4e6, 22000, 2.2), 22000, 2.2),
                                4e6, delta=1)
-        self.assertEqual(self.m.period_to_r2(1.0, 10000, 1.0), 0.0)   # never negative
+        self.assertEqual(self.m.period_to_r2(1.0, 10000, 0.22), 0.0)   # never negative
 
 
 class Timer(unittest.TestCase):
-    def make(self, r2=4e6, has_pulseio=True):
+    def make(self, r2=12e6, has_pulseio=True):
         self.world = fakes.World()
         self.world.has_pulseio = has_pulseio
         self.r2 = r2
         self.world.period = lambda ms: None if self.r2 is None else period_us(self.r2)
         self.m = fakes.load(self.world, SOURCE)
-        self.timer = self.m.Timer555("A1", 10000, 1.0, 1000000)
+        self.timer = self.m.Timer555("A1", 10000, 0.22, 12000000)
 
     def read_for(self, ms, step=10):
         for _ in range(ms // step):
@@ -46,9 +46,9 @@ class Timer(unittest.TestCase):
         return x
 
     def test_reading(self):
-        for r2 in (100e3, 1e6, 4e6, 20e6):
+        for r2 in (1e6, 4e6, 12e6, 50e6):
             self.make(r2)
-            self.assertAlmostEqual(self.read_for(500), r2 / (r2 + 1e6), delta=0.001)
+            self.assertAlmostEqual(self.read_for(500), r2 / (r2 + 12e6), delta=0.001)
             self.assertAlmostEqual(self.timer.hz * period_us(r2) / 1e6, 1.0, delta=0.005)
         self.assertEqual(self.timer.how, "pulseio")
 
@@ -69,11 +69,11 @@ class Timer(unittest.TestCase):
         self.assertLess(self.read_for(150), 0.99)         # holds the last value
         self.assertEqual(self.read_for(150), 1.0)
         self.assertEqual(self.timer.hz, 0.0)
-        self.r2 = 4e6
-        self.assertAlmostEqual(self.read_for(100), 0.8, delta=0.001)
+        self.r2 = 12e6
+        self.assertAlmostEqual(self.read_for(100), 0.5, delta=0.001)
 
     def test_capped_pulse_is_open(self):
-        self.make(200e6)
+        self.make(500e6)
         self.assertEqual(self.read_for(1000), 1.0)
 
     def test_short(self):
@@ -83,8 +83,8 @@ class Timer(unittest.TestCase):
         self.assertTrue(self.world.pulsein.paused)        # no interrupt storm
         self.assertEqual(self.read_for(1000), 0.0)        # stays shorted between probes
         self.assertGreater(self.world.pulsein.resumes, 2)
-        self.world.period = lambda ms: period_us(4e6)
-        self.assertAlmostEqual(self.read_for(600), 0.8, delta=0.001)
+        self.world.period = lambda ms: period_us(12e6)
+        self.assertAlmostEqual(self.read_for(600), 0.5, delta=0.001)
 
     def test_restarts_after_pulseio_pauses_itself(self):
         self.make()
@@ -96,7 +96,7 @@ class Timer(unittest.TestCase):
     def test_countio_fallback(self):
         self.make(has_pulseio=False)
         self.assertEqual(self.timer.how, "countio")
-        self.assertAlmostEqual(self.read_for(1600), 0.8, delta=0.02)
+        self.assertAlmostEqual(self.read_for(1600), 0.5, delta=0.02)
         self.r2 = None
         self.assertEqual(self.read_for(1200), 1.0)
 
@@ -104,17 +104,18 @@ class Timer(unittest.TestCase):
 class Run(unittest.TestCase):
     def test_555_mode_streams_the_reading_and_prints_status(self):
         world = fakes.World()
-        world.period = lambda ms: period_us(4e6) if ms < 8000 else None
+        world.period = lambda ms: period_us(12e6) if ms < 8000 else None
         m = fakes.load(world, SOURCE)
-        fakes.run(m, world, 12000, SENSOR="555", SENSOR_PIN="A1")
+        fakes.run(m, world, 12000, SENSOR="555", SENSOR_PIN="A1",
+                  TIMER_C_NF=0.22, R_REF=12000000)
         bends = [b[1] | b[2] << 7 for _, b in world.midi if b[0] == 0xEE]
         self.assertGreater(len(bends), 100)
         for v in bends[:100]:
-            self.assertAlmostEqual(v / 16383, 0.8, delta=0.002)
+            self.assertAlmostEqual(v / 16383, 0.5, delta=0.002)
         text = "\n".join(world.lines)
         self.assertIn("measured with pulseio", text)
         hz = float(re.search(r"555: ([\d.]+) Hz \| leaf ~\d+ kOhm", text).group(1))
-        self.assertAlmostEqual(hz, 180, delta=1)
+        self.assertAlmostEqual(hz, 273, delta=1)
         self.assertIn("No contact", text)
         self.assertIn("555: 0.0 Hz | leaf open circuit", text)
         self.assertEqual(world.analog_pins, [])
@@ -124,8 +125,8 @@ class Run(unittest.TestCase):
             golden = json.load(f)
         self.assertEqual(record_divider.record(SOURCE), golden)                   # default
         self.assertEqual(record_divider.record(SOURCE, SENSOR="divider", SENSOR_PIN="A1",
-                                               TIMER_R1=10000, TIMER_C_NF=1.0,
-                                               R_REF=1000000), golden)
+                                               TIMER_R1=10000, TIMER_C_NF=0.22,
+                                               R_REF=12000000), golden)
 
     def test_unknown_sensor(self):
         world = fakes.World()

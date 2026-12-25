@@ -6,7 +6,7 @@
 #   board 3.3V -> 555 pin 8 (VCC) and pin 4 (RESET);  board GND -> pin 1
 #   3.3V --[ 10k ]-- pin 7 (DISCH)
 #   pin 7 --clip--> electrode 1   (the leaf)   electrode 2 --clip--> pins 6+2
-#   pins 6+2 (joined: THRES, TRIG) --[ 1 nF ]-- GND
+#   pins 6+2 (joined: THRES, TRIG) --[ 220 pF, marked 221 ]-- GND
 #   pin 3 (OUT) --[ 1k ]-- board A1
 #
 # Wiring for SENSOR="divider" (no 555):
@@ -36,8 +36,11 @@ mushroom.run(
     SENSOR="555",             # "555" = TLC555 timer; "divider" = the old 1M resistor wiring
     SENSOR_PIN=board.A1,      # pad that gets the 555's output (or the divider's middle)
     TIMER_R1=10000,           # 555: ohms between 3.3V and pin 7
-    TIMER_C_NF=1.0,           # 555: capacitor from pins 6+2 to GND, in nF
-    R_REF=1000000,            # 555: a leaf of this many ohms reads 0.5
+    TIMER_C_NF=0.22,          # 555: capacitor from pins 6+2 to GND, in nF (220 pF, marked 221).
+                              #   Keeps the output well above 60 Hz: with 1 nF it ran near
+                              #   60 Hz and locked to mains hum.
+    R_REF=12000000,           # 555: a leaf of this many ohms reads 0.5. Set it near the resting
+                              #   leaf resistance, so the reading sits near the middle.
     R_FIXED=1000000,          # divider only: ohms between 3.3V and A1
     SENSITIVITY=2.5,          # lower = more notes (try 1.8 to 4.0)
     PRESET=1,                 # preset to start in (changing this overrides the buttons' saved choice)
